@@ -367,6 +367,12 @@ class MainWindow(QMainWindow):
         self.is_timeout = False
         self.timeout_remaining = 60
         
+        self.win_blink_timer = QTimer(self)
+        self.win_blink_timer.timeout.connect(self.win_blink_step)
+        self.is_blinking_win = False
+        self.blink_count = 0
+        self.winner_side = None
+        
         self.init_ui()
         self.start_server(self.port)
         self.update_ui()
@@ -612,6 +618,8 @@ class MainWindow(QMainWindow):
         self.server_status_lbl.setText(f"● Running ({c} clients)")
 
     def mod_score(self, color, amt):
+        if self.is_blinking_win:
+            return
         if amt > 0:
             play_sound("sound_kick.mp3")
         else:
@@ -624,6 +632,8 @@ class MainWindow(QMainWindow):
         self.update_ui()
         
     def mod_gam(self, color, amt):
+        if self.is_blinking_win:
+            return
         play_sound("sound_kick.mp3")
         if color == 'red':
             self.state.red_gam_jeom += amt
@@ -650,8 +660,9 @@ class MainWindow(QMainWindow):
     def update_ui(self):
         self.red_name_lbl.setText(self.state.red_name)
         self.blue_name_lbl.setText(self.state.blue_name)
-        self.red_score_lbl.setText(str(self.state.red_score))
-        self.blue_score_lbl.setText(str(self.state.blue_score))
+        if not self.is_blinking_win:
+            self.red_score_lbl.setText(str(self.state.red_score))
+            self.blue_score_lbl.setText(str(self.state.blue_score))
         self.red_gam_lbl.setText(f"GAM: {self.state.red_gam_jeom}")
         self.blue_gam_lbl.setText(f"GAM: {self.state.blue_gam_jeom}")
         
@@ -673,6 +684,8 @@ class MainWindow(QMainWindow):
             self.timer_lbl.setStyleSheet("color: #ffffff;")
 
     def start_timer(self):
+        if self.is_blinking_win:
+            return
         play_sound("sound_click.wav")
         if not self.timer.isActive():
             self.timer.start(1000)
@@ -715,17 +728,104 @@ class MainWindow(QMainWindow):
             
         self.update_ui()
         
-        if self.state.current_round >= self.state.total_rounds or \
-           self.state.red_round_wins > self.state.total_rounds // 2 or \
-           self.state.blue_round_wins > self.state.total_rounds // 2:
+        # In Round 3 (or at end of match), declare winner by points on the score sector
+        if self.state.current_round >= self.state.total_rounds:
+            if self.state.red_score > self.state.blue_score:
+                self.start_win_blink('red')
+            elif self.state.blue_score > self.state.red_score:
+                self.start_win_blink('blue')
+            else:
+                # Tie on points: tiebreaker by round wins, then gam-jeom
+                if self.state.red_round_wins > self.state.blue_round_wins:
+                    self.start_win_blink('red')
+                elif self.state.blue_round_wins > self.state.red_round_wins:
+                    self.start_win_blink('blue')
+                elif self.state.red_gam_jeom < self.state.blue_gam_jeom:
+                    self.start_win_blink('red')
+                elif self.state.blue_gam_jeom < self.state.red_gam_jeom:
+                    self.start_win_blink('blue')
+                else:
+                    self.start_win_blink('both')
+
+    def start_win_blink(self, winner_side):
+        self.is_blinking_win = True
+        self.winner_side = winner_side
+        self.blink_count = 0
+        
+        self.timer.stop()
+        self.is_timeout = False
+        play_sound("bronze_bell.ogg")
+        
+        # 350ms interval: 14 steps = 7 ON + 7 OFF = 7 full blinks
+        self.win_blink_timer.start(350)
+        self.win_blink_step()
+
+    def win_blink_step(self):
+        if not self.is_blinking_win:
+            return
             
-            winner = "TIE"
-            if self.state.red_round_wins > self.state.blue_round_wins:
-                winner = self.state.red_name + " WINS"
-            elif self.state.blue_round_wins > self.state.red_round_wins:
-                winner = self.state.blue_name + " WINS"
-            
-            QMessageBox.information(self, "Match Over", f"Match Over!\n{winner}")
+        if self.blink_count >= 14:
+            # 7 full blinks completed -> reset back to round 1
+            self.win_blink_timer.stop()
+            self.is_blinking_win = False
+            self.reset_match_to_round_1()
+            return
+
+        is_on = (self.blink_count % 2 == 0)
+        self.blink_count += 1
+        
+        if self.winner_side == 'red':
+            if is_on:
+                self.red_score_lbl.setFont(QFont("Arial", 110, QFont.Weight.Bold))
+                self.red_score_lbl.setStyleSheet("color: #ffd700; background-color: #550000; border-radius: 12px;")
+                self.red_score_lbl.setText("WIN")
+            else:
+                self.red_score_lbl.setText("")
+        elif self.winner_side == 'blue':
+            if is_on:
+                self.blue_score_lbl.setFont(QFont("Arial", 110, QFont.Weight.Bold))
+                self.blue_score_lbl.setStyleSheet("color: #ffd700; background-color: #000055; border-radius: 12px;")
+                self.blue_score_lbl.setText("WIN")
+            else:
+                self.blue_score_lbl.setText("")
+        elif self.winner_side == 'both':
+            if is_on:
+                self.red_score_lbl.setFont(QFont("Arial", 110, QFont.Weight.Bold))
+                self.red_score_lbl.setStyleSheet("color: #ffd700; background-color: #550000; border-radius: 12px;")
+                self.red_score_lbl.setText("WIN")
+                self.blue_score_lbl.setFont(QFont("Arial", 110, QFont.Weight.Bold))
+                self.blue_score_lbl.setStyleSheet("color: #ffd700; background-color: #000055; border-radius: 12px;")
+                self.blue_score_lbl.setText("WIN")
+            else:
+                self.red_score_lbl.setText("")
+                self.blue_score_lbl.setText("")
+
+    def reset_match_to_round_1(self):
+        self.timer.stop()
+        if self.win_blink_timer.isActive():
+            self.win_blink_timer.stop()
+        self.is_blinking_win = False
+        self.winner_side = None
+        
+        self.state.current_round = 1
+        self.state.timer_seconds = self.state.round_duration
+        self.state.red_score = 0
+        self.state.blue_score = 0
+        self.state.red_gam_jeom = 0
+        self.state.blue_gam_jeom = 0
+        self.state.red_round_wins = 0
+        self.state.blue_round_wins = 0
+        self.is_timeout = False
+        self.video_review_lbl.setVisible(False)
+        
+        # Reset score label styles and fonts back to default
+        self.red_score_lbl.setFont(QFont("Arial", 160, QFont.Weight.Bold))
+        self.red_score_lbl.setStyleSheet("color: #ffffff; background-color: transparent;")
+        self.blue_score_lbl.setFont(QFont("Arial", 160, QFont.Weight.Bold))
+        self.blue_score_lbl.setStyleSheet("color: #ffffff; background-color: transparent;")
+        
+        self.broadcast_state()
+        self.update_ui()
 
     def timeout_action(self):
         play_sound("sound_click.wav")
@@ -742,47 +842,41 @@ class MainWindow(QMainWindow):
         self.video_review_lbl.setVisible(True)
         
     def rsc_action(self):
+        if self.is_blinking_win:
+            return
         play_sound("sound_click.wav")
         self.timer.stop()
         winner, ok = QInputDialog.getItem(self, "RSC", "Select Winner by RSC:", ["RED", "BLUE"], 0, False)
         if ok and winner:
-            QMessageBox.information(self, "RSC", f"Winner by RSC: {winner}")
             if winner == "RED":
                 self.state.red_round_wins = self.state.total_rounds
+                self.start_win_blink('red')
             else:
                 self.state.blue_round_wins = self.state.total_rounds
-            self.update_ui()
+                self.start_win_blink('blue')
             
     def next_round_action(self):
+        if self.is_blinking_win:
+            return
         play_sound("sound_click.wav")
         self.timer.stop()
         if self.state.current_round < self.state.total_rounds:
             self.state.current_round += 1
-        self.state.timer_seconds = self.state.round_duration
-        self.state.red_score = 0
-        self.state.blue_score = 0
-        self.is_timeout = False
-        self.video_review_lbl.setVisible(False)
-        self.broadcast_state()
-        self.update_ui()
+            self.state.timer_seconds = self.state.round_duration
+            self.state.red_score = 0
+            self.state.blue_score = 0
+            self.is_timeout = False
+            self.video_review_lbl.setVisible(False)
+            self.broadcast_state()
+            self.update_ui()
+        else:
+            self.handle_round_end()
         
     def reset_match_action(self):
         play_sound("sound_click.wav")
         reply = QMessageBox.question(self, "Reset", "Reset match completely?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
-            self.timer.stop()
-            self.state.current_round = 1
-            self.state.timer_seconds = self.state.round_duration
-            self.state.red_score = 0
-            self.state.blue_score = 0
-            self.state.red_gam_jeom = 0
-            self.state.blue_gam_jeom = 0
-            self.state.red_round_wins = 0
-            self.state.blue_round_wins = 0
-            self.is_timeout = False
-            self.video_review_lbl.setVisible(False)
-            self.broadcast_state()
-            self.update_ui()
+            self.reset_match_to_round_1()
             
     def open_settings(self):
         play_sound("sound_click.wav")
