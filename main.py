@@ -1,0 +1,881 @@
+#!/usr/bin/env python3
+import sys
+import os
+import shutil
+import subprocess
+import json
+import socket
+import threading
+import argparse
+from dataclasses import dataclass, asdict
+
+from PyQt6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
+    QLabel, QPushButton, QDialog, QFormLayout, 
+    QLineEdit, QSpinBox, QMessageBox, QInputDialog, QFrame, QGroupBox,
+    QSizePolicy
+)
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject
+from PyQt6.QtGui import QFont
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SOUNDS_DIR = os.path.join(BASE_DIR, "sounds")
+
+class SoundManager:
+    """Robust audio player: preloads pygame sounds, falls back to native PipeWire/ffplay if needed."""
+    def __init__(self):
+        self.pygame_ok = False
+        self.sounds = {}
+        self.pw_play = shutil.which("pw-play")
+        self.ffplay = shutil.which("ffplay")
+        
+        try:
+            import pygame
+            if not pygame.mixer.get_init():
+                pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=1024)
+            self.pygame_ok = True
+            for fname in ["sound_click.wav", "sound_kick.mp3", "bronze_bell.ogg", "sound_horn.ogg"]:
+                fpath = os.path.join(SOUNDS_DIR, fname)
+                if os.path.exists(fpath):
+                    try:
+                        self.sounds[fname] = pygame.mixer.Sound(fpath)
+                    except Exception as e:
+                        print(f"[SoundManager] Preload notice for {fname}: {e}")
+        except Exception as e:
+            print(f"[SoundManager] pygame.mixer unavailable: {e}")
+            self.pygame_ok = False
+
+    def play(self, filename):
+        # 1. Preloaded pygame sound
+        if self.pygame_ok and filename in self.sounds:
+            try:
+                self.sounds[filename].play()
+                return
+            except Exception as e:
+                print(f"[SoundManager] pygame play error: {e}")
+                
+        fpath = os.path.join(SOUNDS_DIR, filename)
+        if not os.path.exists(fpath):
+            print(f"[SoundManager] Sound not found: {fpath}")
+            return
+            
+        # 2. On-demand pygame sound
+        if self.pygame_ok:
+            try:
+                import pygame
+                snd = pygame.mixer.Sound(fpath)
+                snd.play()
+                return
+            except Exception:
+                pass
+                
+        # 3. Native PipeWire player (pw-play)
+        if self.pw_play:
+            try:
+                subprocess.Popen([self.pw_play, fpath], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except Exception as e:
+                print(f"[SoundManager] pw-play error: {e}")
+
+        # 4. ffplay fallback
+        if self.ffplay:
+            try:
+                subprocess.Popen([self.ffplay, "-nodisp", "-autoexit", "-loglevel", "quiet", fpath],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except Exception as e:
+                print(f"[SoundManager] ffplay error: {e}")
+
+_sound_mgr = SoundManager()
+
+def play_sound(filename):
+    _sound_mgr.play(filename)
+
+APP_STYLE = """
+QMainWindow, QWidget { background-color: #1a1a1a; color: #ffffff; font-family: 'Arial'; }
+QPushButton { border-radius: 6px; padding: 6px 12px; font-weight: bold; background-color: #444; border: 1px solid #555; }
+QPushButton:hover { background-color: #555; }
+QPushButton:pressed { background-color: #333; }
+QLabel { color: #ffffff; }
+"""
+
+@dataclass
+class GameState:
+    red_name: str = "RED PLAYER"
+    blue_name: str = "BLUE PLAYER"
+    red_score: int = 0
+    blue_score: int = 0
+    red_gam_jeom: int = 0
+    blue_gam_jeom: int = 0
+    red_round_wins: int = 0
+    blue_round_wins: int = 0
+    current_round: int = 1
+    total_rounds: int = 3
+    round_duration: int = 120
+    timer_seconds: int = 120
+    bout: int = 1
+    court: str = "A"
+
+class NetworkSignals(QObject):
+    score_update = pyqtSignal(dict)
+    client_connected = pyqtSignal(str)
+    client_disconnected = pyqtSignal(str)
+    message_received = pyqtSignal(str)
+
+class ServerThread(threading.Thread):
+    def __init__(self, port, signals, state):
+        super().__init__()
+        self.port = port
+        self.signals = signals
+        self.state = state
+        self.running = True
+        self.server_socket = None
+        self.clients = []
+        self.daemon = True
+
+    def run(self):
+        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            self.server_socket.bind(('0.0.0.0', self.port))
+            self.server_socket.listen(5)
+        except Exception:
+            return
+
+        while self.running:
+            try:
+                self.server_socket.settimeout(1.0)
+                client_sock, addr = self.server_socket.accept()
+                self.clients.append(client_sock)
+                self.signals.client_connected.emit(f"{addr[0]}:{addr[1]}")
+                threading.Thread(target=self.handle_client, args=(client_sock, addr), daemon=True).start()
+            except socket.timeout:
+                continue
+            except Exception:
+                break
+
+    def handle_client(self, client_sock, addr):
+        buffer = ""
+        while self.running:
+            try:
+                data = client_sock.recv(1024).decode('utf-8')
+                if not data:
+                    break
+                buffer += data
+                while '\n' in buffer:
+                    line, buffer = buffer.split('\n', 1)
+                    line = line.strip()
+                    if line:
+                        self.process_message(line)
+            except Exception:
+                break
+        if client_sock in self.clients:
+            self.clients.remove(client_sock)
+        self.signals.client_disconnected.emit(f"{addr[0]}:{addr[1]}")
+        client_sock.close()
+
+    def process_message(self, msg):
+        self.signals.message_received.emit(msg)
+        update_needed = False
+        
+        try:
+            data = json.loads(msg)
+            if data.get("type") == "hit":
+                team = data.get("team")
+                zone = data.get("zone")
+                pts = 3 if zone == "HEAD" else (1 if zone == "PUNCH" else 2)
+                if team == "RED":
+                    self.state.red_score += pts
+                    update_needed = True
+                elif team == "BLUE":
+                    self.state.blue_score += pts
+                    update_needed = True
+        except json.JSONDecodeError:
+            if msg in ["RCN_received", "RI1", "RO1", "RU1"]:
+                self.state.red_score += 2  # Chest guard = 2 pts
+                update_needed = True
+            elif msg in ["RHN_received"]:
+                self.state.red_score += 3  # Head = 3 pts
+                update_needed = True
+            elif msg in ["BCN_received", "BI1", "BO1"]:
+                self.state.blue_score += 2  # Chest guard = 2 pts
+                update_needed = True
+            elif msg in ["BHN_received"]:
+                self.state.blue_score += 3  # Head = 3 pts
+                update_needed = True
+
+        if update_needed:
+            self.signals.score_update.emit(asdict(self.state))
+            self.broadcast_state()
+            play_sound("sound_kick.mp3")
+
+    def broadcast_state(self):
+        state_json = json.dumps(asdict(self.state)) + "\n"
+        for client in self.clients:
+            try:
+                client.sendall(state_json.encode('utf-8'))
+            except Exception:
+                pass
+
+    def stop(self):
+        self.running = False
+        if self.server_socket:
+            self.server_socket.close()
+
+class SettingsDialog(QDialog):
+    def __init__(self, state, port, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Settings")
+        self.parent_window = parent
+        self.setStyleSheet("""
+            QDialog { background-color: #222222; color: #ffffff; }
+            QLabel { color: #ffffff; font-size: 11pt; }
+            QLineEdit, QSpinBox { background-color: #333333; color: #ffffff; border: 1px solid #555555; padding: 4px; font-size: 11pt; }
+            QGroupBox { color: #aaaaaa; font-weight: bold; border: 1px solid #444444; border-radius: 6px; margin-top: 12px; padding-top: 14px; }
+            QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
+        """)
+        
+        layout = QFormLayout()
+        
+        self.red_name_edit = QLineEdit(state.red_name)
+        self.blue_name_edit = QLineEdit(state.blue_name)
+        self.bout_spin = QSpinBox()
+        self.bout_spin.setRange(1, 999)
+        self.bout_spin.setValue(state.bout)
+        self.court_edit = QLineEdit(state.court)
+        self.round_dur_spin = QSpinBox()
+        self.round_dur_spin.setRange(10, 3600)
+        self.round_dur_spin.setValue(state.round_duration)
+        self.total_rounds_spin = QSpinBox()
+        self.total_rounds_spin.setRange(1, 10)
+        self.total_rounds_spin.setValue(state.total_rounds)
+        self.port_spin = QSpinBox()
+        self.port_spin.setRange(1024, 65535)
+        self.port_spin.setValue(port)
+        
+        layout.addRow("Red Player Name:", self.red_name_edit)
+        layout.addRow("Blue Player Name:", self.blue_name_edit)
+        layout.addRow("Bout Number:", self.bout_spin)
+        layout.addRow("Court:", self.court_edit)
+        layout.addRow("Round Duration (s):", self.round_dur_spin)
+        layout.addRow("Total Rounds:", self.total_rounds_spin)
+        layout.addRow("Server Port:", self.port_spin)
+
+        # Sound test box
+        sound_box = QGroupBox("Audio Test")
+        sound_layout = QHBoxLayout()
+        btn_bell = QPushButton("🔔 Bell")
+        btn_bell.clicked.connect(lambda: play_sound("bronze_bell.ogg"))
+        btn_kick = QPushButton("🥊 Kick")
+        btn_kick.clicked.connect(lambda: play_sound("sound_kick.mp3"))
+        btn_horn = QPushButton("📯 Horn")
+        btn_horn.clicked.connect(lambda: play_sound("sound_horn.ogg"))
+        btn_click = QPushButton("🔘 Click")
+        btn_click.clicked.connect(lambda: play_sound("sound_click.wav"))
+        for b in [btn_bell, btn_kick, btn_horn, btn_click]:
+            b.setStyleSheet("background-color: #2b3a4a; color: white; padding: 6px 10px; font-weight: bold; border-radius: 4px;")
+            sound_layout.addWidget(b)
+        sound_box.setLayout(sound_layout)
+
+        # Window controls
+        screen_layout = QHBoxLayout()
+        btn_toggle_fs = QPushButton("⛶ Toggle Fullscreen / Windowed")
+        btn_toggle_fs.setStyleSheet("background-color: #3d3d3d; color: white; padding: 6px; font-weight: bold; border-radius: 4px;")
+        btn_toggle_fs.clicked.connect(self.toggle_fullscreen)
+        screen_layout.addWidget(btn_toggle_fs)
+        
+        btn_layout = QHBoxLayout()
+        apply_btn = QPushButton("💾 Apply Settings")
+        apply_btn.setStyleSheet("background-color: #1e7e34; color: white; font-weight: bold; padding: 8px 16px; border-radius: 4px;")
+        apply_btn.clicked.connect(self.accept)
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setStyleSheet("background-color: #555555; color: white; padding: 8px 16px; border-radius: 4px;")
+        cancel_btn.clicked.connect(self.reject)
+        
+        btn_layout.addWidget(apply_btn)
+        btn_layout.addWidget(cancel_btn)
+
+        # Quit application button
+        quit_app_btn = QPushButton("✕ Quit / Close Application")
+        quit_app_btn.setStyleSheet("background-color: #b00020; color: white; font-weight: bold; font-size: 12pt; height: 38px; border-radius: 6px;")
+        quit_app_btn.clicked.connect(self.quit_app)
+        
+        main_layout = QVBoxLayout()
+        main_layout.addLayout(layout)
+        main_layout.addWidget(sound_box)
+        main_layout.addLayout(screen_layout)
+        main_layout.addSpacing(10)
+        main_layout.addLayout(btn_layout)
+        main_layout.addSpacing(8)
+        main_layout.addWidget(quit_app_btn)
+        self.setLayout(main_layout)
+
+    def toggle_fullscreen(self):
+        if self.parent_window:
+            if self.parent_window.isFullScreen():
+                self.parent_window.showNormal()
+            else:
+                self.parent_window.showFullScreen()
+
+    def quit_app(self):
+        play_sound("sound_click.wav")
+        reply = QMessageBox.question(
+            self, "Quit Application",
+            "Are you sure you want to close the scoreboard application?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.reject()
+            if self.parent_window:
+                self.parent_window.close()
+            else:
+                QApplication.instance().quit()
+
+    def get_values(self):
+        return {
+            "red_name": self.red_name_edit.text(),
+            "blue_name": self.blue_name_edit.text(),
+            "bout": self.bout_spin.value(),
+            "court": self.court_edit.text(),
+            "round_duration": self.round_dur_spin.value(),
+            "total_rounds": self.total_rounds_spin.value(),
+            "port": self.port_spin.value()
+        }
+
+class ColoredPanel(QFrame):
+    def __init__(self, color_hex, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet(f"background-color: {color_hex};")
+        self.layout = QVBoxLayout()
+        self.setLayout(self.layout)
+
+class MainWindow(QMainWindow):
+    def __init__(self, port):
+        super().__init__()
+        self.state = GameState()
+        self.port = port
+        self.server_thread = None
+        
+        self.signals = NetworkSignals()
+        self.signals.score_update.connect(self.on_score_update)
+        self.signals.client_connected.connect(self.on_client_connected)
+        self.signals.client_disconnected.connect(self.on_client_disconnected)
+        
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.update_timer)
+        self.is_timeout = False
+        self.timeout_remaining = 60
+        
+        self.init_ui()
+        self.start_server(self.port)
+        self.update_ui()
+        
+    def init_ui(self):
+        self.setWindowTitle("Taekwondo Scoreboard")
+        self.setStyleSheet(APP_STYLE)
+        self.showFullScreen()
+        
+        main_widget = QWidget()
+        main_layout = QVBoxLayout(main_widget)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+        
+        top_layout = QHBoxLayout()
+        
+        # RED PANEL
+        self.red_panel = ColoredPanel("#2a0000")
+        self.red_name_lbl = QLabel(self.state.red_name)
+        self.red_name_lbl.setFont(QFont("Arial", 40, QFont.Weight.Bold))
+        self.red_name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.red_score_lbl = QLabel("0")
+        self.red_score_lbl.setFont(QFont("Arial", 160, QFont.Weight.Bold))
+        self.red_score_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.red_gam_lbl = QLabel("GAM: 0")
+        self.red_gam_lbl.setFont(QFont("Arial", 30, QFont.Weight.Bold))
+        self.red_gam_lbl.setStyleSheet("color: #ffaa00;")
+        self.red_gam_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.red_wins_lbl = QLabel("○ ○ ○")
+        self.red_wins_lbl.setFont(QFont("Arial", 40))
+        self.red_wins_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.red_panel.layout.addWidget(self.red_name_lbl)
+        self.red_panel.layout.addStretch()
+        self.red_panel.layout.addWidget(self.red_score_lbl)
+        self.red_panel.layout.addStretch()
+        self.red_panel.layout.addWidget(self.red_gam_lbl)
+        self.red_panel.layout.addWidget(self.red_wins_lbl)
+        
+        # CENTER PANEL
+        self.center_panel = ColoredPanel("#1e1e1e")
+        self.round_lbl = QLabel("ROUND 1 / 3")
+        self.round_lbl.setFont(QFont("Arial", 30, QFont.Weight.Bold))
+        self.round_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.bout_court_lbl = QLabel("BOUT: 01  |  COURT: A")
+        self.bout_court_lbl.setFont(QFont("Arial", 20))
+        self.bout_court_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.timer_lbl = QLabel("2:00")
+        self.timer_lbl.setFont(QFont("Monospace", 90, QFont.Weight.Bold))
+        self.timer_lbl.setStyleSheet("color: #ffffff;")
+        self.timer_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.video_review_lbl = QLabel("")
+        self.video_review_lbl.setFont(QFont("Arial", 25, QFont.Weight.Bold))
+        self.video_review_lbl.setStyleSheet("color: #ffff00;")
+        self.video_review_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.video_review_lbl.setVisible(False)
+        
+        btn_start = QPushButton("▶ START")
+        btn_start.setFont(QFont("Arial", 20, QFont.Weight.Bold))
+        btn_start.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn_start.clicked.connect(self.start_timer)
+        btn_pause = QPushButton("⏸ PAUSE")
+        btn_pause.setFont(QFont("Arial", 20, QFont.Weight.Bold))
+        btn_pause.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn_pause.clicked.connect(self.pause_timer)
+        btn_reset = QPushButton("↺ RESET TIMER")
+        btn_reset.setFont(QFont("Arial", 20, QFont.Weight.Bold))
+        btn_reset.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn_reset.clicked.connect(self.reset_timer)
+        
+        self.center_panel.layout.addWidget(self.round_lbl)
+        self.center_panel.layout.addWidget(self.bout_court_lbl)
+        self.center_panel.layout.addStretch()
+        self.center_panel.layout.addWidget(self.video_review_lbl)
+        self.center_panel.layout.addWidget(self.timer_lbl)
+        self.center_panel.layout.addStretch()
+        self.center_panel.layout.addWidget(btn_start)
+        self.center_panel.layout.addWidget(btn_pause)
+        self.center_panel.layout.addWidget(btn_reset)
+        
+        # BLUE PANEL
+        self.blue_panel = ColoredPanel("#00002a")
+        self.blue_name_lbl = QLabel(self.state.blue_name)
+        self.blue_name_lbl.setFont(QFont("Arial", 40, QFont.Weight.Bold))
+        self.blue_name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.blue_score_lbl = QLabel("0")
+        self.blue_score_lbl.setFont(QFont("Arial", 160, QFont.Weight.Bold))
+        self.blue_score_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.blue_gam_lbl = QLabel("GAM: 0")
+        self.blue_gam_lbl.setFont(QFont("Arial", 30, QFont.Weight.Bold))
+        self.blue_gam_lbl.setStyleSheet("color: #ffaa00;")
+        self.blue_gam_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.blue_wins_lbl = QLabel("○ ○ ○")
+        self.blue_wins_lbl.setFont(QFont("Arial", 40))
+        self.blue_wins_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.blue_panel.layout.addWidget(self.blue_name_lbl)
+        self.blue_panel.layout.addStretch()
+        self.blue_panel.layout.addWidget(self.blue_score_lbl)
+        self.blue_panel.layout.addStretch()
+        self.blue_panel.layout.addWidget(self.blue_gam_lbl)
+        self.blue_panel.layout.addWidget(self.blue_wins_lbl)
+        
+        # SIDE CONTROL BUTTONS CREATOR
+        def create_side_btn(title, key_hint, color, callback):
+            text = f"{title} [{key_hint}]" if key_hint else title
+            b = QPushButton(text)
+            border_col = '#ff5555' if '#8' in color or '#a' in color else '#5588ff'
+            hover_col = '#a80000' if '#8' in color else ('#c05500' if '#a' in color else '#0000aa')
+            b.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {color};
+                    color: white;
+                    border: 1px solid {border_col};
+                    border-radius: 6px;
+                    font-weight: bold;
+                    font-size: 13pt;
+                    padding: 6px;
+                }}
+                QPushButton:hover {{
+                    background-color: {hover_col};
+                }}
+            """)
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(callback)
+            return b
+
+        # RED SIDE CONTROLS (Left side)
+        red_ctrl_panel = ColoredPanel("#180000")
+        red_ctrl_title = QLabel("RED CONTROLS")
+        red_ctrl_title.setFont(QFont("Arial", 11, QFont.Weight.Bold))
+        red_ctrl_title.setStyleSheet("color: #ff7777;")
+        red_ctrl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        red_ctrl_panel.layout.addWidget(red_ctrl_title)
+        
+        red_side_btns = [
+            ("+1 Punch", "A", "#8b0000", lambda: self.mod_score('red', 1)),
+            ("+2 Chest", "S", "#8b0000", lambda: self.mod_score('red', 2)),
+            ("+3 Head", "D", "#8b0000", lambda: self.mod_score('red', 3)),
+            ("Gam-Jeom", "R", "#a84000", lambda: self.mod_gam('red', 1)),
+            ("−1 Deduct", "", "#441111", lambda: self.mod_score('red', -1)),
+        ]
+        for t, k, c, cb in red_side_btns:
+            red_ctrl_panel.layout.addWidget(create_side_btn(t, k, c, cb))
+
+        # BLUE SIDE CONTROLS (Right side)
+        blue_ctrl_panel = ColoredPanel("#000018")
+        blue_ctrl_title = QLabel("BLUE CONTROLS")
+        blue_ctrl_title.setFont(QFont("Arial", 11, QFont.Weight.Bold))
+        blue_ctrl_title.setStyleSheet("color: #7799ff;")
+        blue_ctrl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        blue_ctrl_panel.layout.addWidget(blue_ctrl_title)
+        
+        blue_side_btns = [
+            ("+1 Punch", "J", "#00008b", lambda: self.mod_score('blue', 1)),
+            ("+2 Chest", "K", "#00008b", lambda: self.mod_score('blue', 2)),
+            ("+3 Head", "L", "#00008b", lambda: self.mod_score('blue', 3)),
+            ("Gam-Jeom", "U", "#a84000", lambda: self.mod_gam('blue', 1)),
+            ("−1 Deduct", "", "#111144", lambda: self.mod_score('blue', -1)),
+        ]
+        for t, k, c, cb in blue_side_btns:
+            blue_ctrl_panel.layout.addWidget(create_side_btn(t, k, c, cb))
+
+        # ASSEMBLE 5-COLUMN TOP LAYOUT
+        top_layout.addWidget(red_ctrl_panel, 1)
+        top_layout.addWidget(self.red_panel, 3)
+        top_layout.addWidget(self.center_panel, 2)
+        top_layout.addWidget(self.blue_panel, 3)
+        top_layout.addWidget(blue_ctrl_panel, 1)
+        
+        main_layout.addLayout(top_layout, 1)
+        
+        # BOTTOM BAR (Match controls only)
+        bottom_widget = QWidget()
+        bottom_widget.setStyleSheet("background-color: #111;")
+        bottom_bar_layout = QHBoxLayout(bottom_widget)
+        bottom_bar_layout.setContentsMargins(10, 6, 10, 6)
+        
+        btn_timeout = QPushButton("⏱ TIMEOUT")
+        btn_timeout.clicked.connect(self.timeout_action)
+        btn_video = QPushButton("📹 VIDEO REVIEW")
+        btn_video.clicked.connect(self.video_review_action)
+        btn_rsc = QPushButton("🛑 RSC")
+        btn_rsc.clicked.connect(self.rsc_action)
+        btn_next_round = QPushButton("⏭ NEXT ROUND")
+        btn_next_round.clicked.connect(self.next_round_action)
+        btn_reset_match = QPushButton("🔄 RESET")
+        btn_reset_match.clicked.connect(self.reset_match_action)
+        btn_settings = QPushButton("⚙ SETTINGS")
+        btn_settings.clicked.connect(self.open_settings)
+        btn_quit = QPushButton("✕ QUIT")
+        btn_quit.clicked.connect(self.quit_app_action)
+        
+        for b in [btn_timeout, btn_video, btn_rsc, btn_next_round, btn_reset_match, btn_settings]:
+            b.setStyleSheet("background-color: #333; font-size: 11pt; height: 38px; font-weight: bold;")
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            bottom_bar_layout.addWidget(b)
+            
+        btn_quit.setStyleSheet("background-color: #8b0000; color: white; font-size: 11pt; height: 38px; font-weight: bold;")
+        btn_quit.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        bottom_bar_layout.addWidget(btn_quit)
+        
+        self.server_status_lbl = QLabel("● Running (0 clients)")
+        self.server_status_lbl.setStyleSheet("color: #00ff00; font-weight: bold; font-size: 11pt;")
+        bottom_bar_layout.addWidget(self.server_status_lbl)
+        
+        main_layout.addWidget(bottom_widget)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFocus()
+        
+        self.setCentralWidget(main_widget)
+        
+    def start_server(self, port):
+        if self.server_thread:
+            self.server_thread.stop()
+        self.server_thread = ServerThread(port, self.signals, self.state)
+        self.server_thread.start()
+        
+    def on_score_update(self, state_dict):
+        self.state.red_score = state_dict['red_score']
+        self.state.blue_score = state_dict['blue_score']
+        self.state.red_gam_jeom = state_dict['red_gam_jeom']
+        self.state.blue_gam_jeom = state_dict['blue_gam_jeom']
+        self.update_ui()
+        
+    def on_client_connected(self, addr):
+        c = len(self.server_thread.clients)
+        self.server_status_lbl.setText(f"● Running ({c} clients)")
+        self.server_status_lbl.setStyleSheet("color: #00ff00; font-weight: bold;")
+
+    def on_client_disconnected(self, addr):
+        c = len(self.server_thread.clients)
+        self.server_status_lbl.setText(f"● Running ({c} clients)")
+
+    def mod_score(self, color, amt):
+        if amt > 0:
+            play_sound("sound_kick.mp3")
+        else:
+            play_sound("sound_click.wav")
+        if color == 'red':
+            self.state.red_score = max(0, self.state.red_score + amt)
+        else:
+            self.state.blue_score = max(0, self.state.blue_score + amt)
+        self.broadcast_state()
+        self.update_ui()
+        
+    def mod_gam(self, color, amt):
+        play_sound("sound_kick.mp3")
+        if color == 'red':
+            self.state.red_gam_jeom += amt
+            self.state.blue_score += amt
+        else:
+            self.state.blue_gam_jeom += amt
+            self.state.red_score += amt
+        self.broadcast_state()
+        self.update_ui()
+        
+    def broadcast_state(self):
+        if self.server_thread:
+            self.server_thread.broadcast_state()
+            
+    def get_wins_str(self, wins):
+        s = ""
+        for i in range(self.state.total_rounds):
+            if i < wins:
+                s += "● "
+            else:
+                s += "○ "
+        return s.strip()
+        
+    def update_ui(self):
+        self.red_name_lbl.setText(self.state.red_name)
+        self.blue_name_lbl.setText(self.state.blue_name)
+        self.red_score_lbl.setText(str(self.state.red_score))
+        self.blue_score_lbl.setText(str(self.state.blue_score))
+        self.red_gam_lbl.setText(f"GAM: {self.state.red_gam_jeom}")
+        self.blue_gam_lbl.setText(f"GAM: {self.state.blue_gam_jeom}")
+        
+        self.red_wins_lbl.setText(self.get_wins_str(self.state.red_round_wins))
+        self.blue_wins_lbl.setText(self.get_wins_str(self.state.blue_round_wins))
+        
+        self.round_lbl.setText(f"ROUND {self.state.current_round} / {self.state.total_rounds}")
+        self.bout_court_lbl.setText(f"BOUT: {self.state.bout:02d}  |  COURT: {self.state.court}")
+        
+        if self.is_timeout:
+            m = self.timeout_remaining // 60
+            s = self.timeout_remaining % 60
+            self.timer_lbl.setText(f"{m}:{s:02d}")
+            self.timer_lbl.setStyleSheet("color: #ffaa00;")
+        else:
+            m = self.state.timer_seconds // 60
+            s = self.state.timer_seconds % 60
+            self.timer_lbl.setText(f"{m}:{s:02d}")
+            self.timer_lbl.setStyleSheet("color: #ffffff;")
+
+    def start_timer(self):
+        play_sound("sound_click.wav")
+        if not self.timer.isActive():
+            self.timer.start(1000)
+            if not self.is_timeout and self.state.timer_seconds == self.state.round_duration:
+                play_sound("bronze_bell.ogg")
+            self.video_review_lbl.setVisible(False)
+            
+    def pause_timer(self):
+        play_sound("sound_click.wav")
+        self.timer.stop()
+        
+    def reset_timer(self):
+        play_sound("sound_click.wav")
+        self.timer.stop()
+        self.is_timeout = False
+        self.state.timer_seconds = self.state.round_duration
+        self.update_ui()
+        
+    def update_timer(self):
+        if self.is_timeout:
+            if self.timeout_remaining > 0:
+                self.timeout_remaining -= 1
+            else:
+                self.is_timeout = False
+                self.timer.stop()
+        else:
+            if self.state.timer_seconds > 0:
+                self.state.timer_seconds -= 1
+            if self.state.timer_seconds == 0:
+                self.timer.stop()
+                play_sound("sound_horn.ogg")
+                self.handle_round_end()
+        self.update_ui()
+        
+    def handle_round_end(self):
+        if self.state.red_score > self.state.blue_score:
+            self.state.red_round_wins += 1
+        elif self.state.blue_score > self.state.red_score:
+            self.state.blue_round_wins += 1
+            
+        self.update_ui()
+        
+        if self.state.current_round >= self.state.total_rounds or \
+           self.state.red_round_wins > self.state.total_rounds // 2 or \
+           self.state.blue_round_wins > self.state.total_rounds // 2:
+            
+            winner = "TIE"
+            if self.state.red_round_wins > self.state.blue_round_wins:
+                winner = self.state.red_name + " WINS"
+            elif self.state.blue_round_wins > self.state.red_round_wins:
+                winner = self.state.blue_name + " WINS"
+            
+            QMessageBox.information(self, "Match Over", f"Match Over!\n{winner}")
+
+    def timeout_action(self):
+        play_sound("sound_click.wav")
+        self.timer.stop()
+        self.is_timeout = True
+        self.timeout_remaining = 60
+        self.timer.start(1000)
+        self.update_ui()
+        
+    def video_review_action(self):
+        play_sound("sound_click.wav")
+        self.timer.stop()
+        self.video_review_lbl.setText("VIDEO REVIEW")
+        self.video_review_lbl.setVisible(True)
+        
+    def rsc_action(self):
+        play_sound("sound_click.wav")
+        self.timer.stop()
+        winner, ok = QInputDialog.getItem(self, "RSC", "Select Winner by RSC:", ["RED", "BLUE"], 0, False)
+        if ok and winner:
+            QMessageBox.information(self, "RSC", f"Winner by RSC: {winner}")
+            if winner == "RED":
+                self.state.red_round_wins = self.state.total_rounds
+            else:
+                self.state.blue_round_wins = self.state.total_rounds
+            self.update_ui()
+            
+    def next_round_action(self):
+        play_sound("sound_click.wav")
+        self.timer.stop()
+        if self.state.current_round < self.state.total_rounds:
+            self.state.current_round += 1
+        self.state.timer_seconds = self.state.round_duration
+        self.state.red_score = 0
+        self.state.blue_score = 0
+        self.is_timeout = False
+        self.video_review_lbl.setVisible(False)
+        self.broadcast_state()
+        self.update_ui()
+        
+    def reset_match_action(self):
+        play_sound("sound_click.wav")
+        reply = QMessageBox.question(self, "Reset", "Reset match completely?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if reply == QMessageBox.StandardButton.Yes:
+            self.timer.stop()
+            self.state.current_round = 1
+            self.state.timer_seconds = self.state.round_duration
+            self.state.red_score = 0
+            self.state.blue_score = 0
+            self.state.red_gam_jeom = 0
+            self.state.blue_gam_jeom = 0
+            self.state.red_round_wins = 0
+            self.state.blue_round_wins = 0
+            self.is_timeout = False
+            self.video_review_lbl.setVisible(False)
+            self.broadcast_state()
+            self.update_ui()
+            
+    def open_settings(self):
+        play_sound("sound_click.wav")
+        dlg = SettingsDialog(self.state, self.port, self)
+        if dlg.exec():
+            vals = dlg.get_values()
+            self.state.red_name = vals["red_name"]
+            self.state.blue_name = vals["blue_name"]
+            self.state.bout = vals["bout"]
+            self.state.court = vals["court"]
+            self.state.round_duration = vals["round_duration"]
+            self.state.total_rounds = vals["total_rounds"]
+            
+            if self.state.timer_seconds > self.state.round_duration:
+                self.state.timer_seconds = self.state.round_duration
+                
+            new_port = vals["port"]
+            if new_port != self.port:
+                self.port = new_port
+                self.start_server(self.port)
+                
+            self.update_ui()
+
+    def quit_app_action(self):
+        play_sound("sound_click.wav")
+        reply = QMessageBox.question(
+            self, "Quit Application",
+            "Are you sure you want to close the scoreboard application?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.close()
+
+    def closeEvent(self, event):
+        if self.server_thread:
+            self.server_thread.stop()
+        event.accept()
+        QApplication.instance().quit()
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        text = event.text().upper()
+
+        # RED CONTROLS (Left Hand)
+        if key == Qt.Key.Key_A or text == 'A':
+            self.mod_score('red', 1)   # A = Red +1 (Punch)
+        elif key == Qt.Key.Key_S or text == 'S':
+            self.mod_score('red', 2)   # S = Red +2 (Chest Guard)
+        elif key == Qt.Key.Key_D or text == 'D':
+            self.mod_score('red', 3)   # D = Red +3 (Head)
+        elif key == Qt.Key.Key_R or text == 'R':
+            self.mod_gam('red', 1)    # R = Gam-Jeom to Red (gives +1 to Blue)
+
+        # BLUE CONTROLS (Right Hand)
+        elif key == Qt.Key.Key_J or text == 'J':
+            self.mod_score('blue', 1)  # J = Blue +1 (Punch)
+        elif key == Qt.Key.Key_K or text == 'K':
+            self.mod_score('blue', 2)  # K = Blue +2 (Chest Guard)
+        elif key == Qt.Key.Key_L or text == 'L':
+            self.mod_score('blue', 3)  # L = Blue +3 (Head)
+        elif key == Qt.Key.Key_U or text == 'U':
+            self.mod_gam('blue', 1)   # U = Gam-Jeom to Blue (gives +1 to Red)
+
+        # TIMER & APP CONTROLS
+        elif key == Qt.Key.Key_Space:
+            if self.timer.isActive():
+                self.pause_timer()
+            else:
+                self.start_timer()
+        elif key == Qt.Key.Key_Escape:
+            self.quit_app_action()
+        elif key == Qt.Key.Key_F11:
+            if self.isFullScreen():
+                self.showNormal()
+            else:
+                self.showFullScreen()
+        else:
+            super().keyPressEvent(event)
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=5555)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    
+    if args.check:
+        print("Syntax OK")
+        sys.exit(0)
+        
+    app = QApplication(sys.argv)
+    window = MainWindow(args.port)
+    sys.exit(app.exec())
+
+if __name__ == "__main__":
+    main()
