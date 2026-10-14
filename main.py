@@ -13,10 +13,10 @@ from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
     QLabel, QPushButton, QDialog, QFormLayout, 
     QLineEdit, QSpinBox, QMessageBox, QInputDialog, QFrame, QGroupBox,
-    QSizePolicy
+    QSizePolicy, QComboBox
 )
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFont, QGuiApplication
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SOUNDS_DIR = os.path.join(BASE_DIR, "sounds")
@@ -278,9 +278,38 @@ class SettingsDialog(QDialog):
             sound_layout.addWidget(b)
         sound_box.setLayout(sound_layout)
 
+        # Display & HDMI controls
+        disp_box = QGroupBox("🖥 Display & HDMI Output")
+        disp_box.setStyleSheet("QGroupBox { font-weight: bold; border: 1px solid #555; border-radius: 6px; margin-top: 10px; padding-top: 10px; }")
+        disp_layout = QVBoxLayout()
+        
+        screens = QGuiApplication.screens()
+        screens_row = QHBoxLayout()
+        screens_row.addWidget(QLabel("Target Display:"))
+        self.screen_combo = QComboBox()
+        self.screen_combo.setStyleSheet("background: #333; color: white; padding: 4px; border-radius: 4px;")
+        for i, s in enumerate(screens):
+            g = s.geometry()
+            self.screen_combo.addItem(f"Screen {i}: {s.name()} ({g.width()}x{g.height()})", i)
+        screens_row.addWidget(self.screen_combo)
+        
+        btn_move_screen = QPushButton("Move Window")
+        btn_move_screen.setStyleSheet("background-color: #2b4a55; color: white; padding: 6px 12px; font-weight: bold; border-radius: 4px;")
+        btn_move_screen.clicked.connect(self.move_to_selected_screen)
+        screens_row.addWidget(btn_move_screen)
+        disp_layout.addLayout(screens_row)
+        
+        hdmi_row = QHBoxLayout()
+        btn_cast_hdmi = QPushButton("🖥 Toggle Spectator Display on HDMI (F10)")
+        btn_cast_hdmi.setStyleSheet("background-color: #00695c; color: white; padding: 8px 12px; font-weight: bold; border-radius: 4px;")
+        btn_cast_hdmi.clicked.connect(self.cast_hdmi)
+        hdmi_row.addWidget(btn_cast_hdmi)
+        disp_layout.addLayout(hdmi_row)
+        disp_box.setLayout(disp_layout)
+
         # Window controls
         screen_layout = QHBoxLayout()
-        btn_toggle_fs = QPushButton("⛶ Toggle Fullscreen / Windowed")
+        btn_toggle_fs = QPushButton("⛶ Toggle Fullscreen / Windowed (F11)")
         btn_toggle_fs.setStyleSheet("background-color: #3d3d3d; color: white; padding: 6px; font-weight: bold; border-radius: 4px;")
         btn_toggle_fs.clicked.connect(self.toggle_fullscreen)
         screen_layout.addWidget(btn_toggle_fs)
@@ -304,12 +333,22 @@ class SettingsDialog(QDialog):
         main_layout = QVBoxLayout()
         main_layout.addLayout(layout)
         main_layout.addWidget(sound_box)
+        main_layout.addWidget(disp_box)
         main_layout.addLayout(screen_layout)
         main_layout.addSpacing(10)
         main_layout.addLayout(btn_layout)
         main_layout.addSpacing(8)
         main_layout.addWidget(quit_app_btn)
         self.setLayout(main_layout)
+
+    def move_to_selected_screen(self):
+        idx = self.screen_combo.currentData()
+        if self.parent_window and idx is not None:
+            self.parent_window.move_to_screen(idx)
+
+    def cast_hdmi(self):
+        if self.parent_window:
+            self.parent_window.toggle_hdmi_spectator()
 
     def toggle_fullscreen(self):
         if self.parent_window:
@@ -400,11 +439,204 @@ class DockTray(QFrame):
         self.setLayout(self.layout)
 
 
+class SpectatorWindow(QMainWindow):
+    """Full-screen clean spectator scoreboard for external HDMI TV / projector."""
+    def __init__(self, state, parent_main=None):
+        super().__init__()
+        self.state = state
+        self.parent_main = parent_main
+        self.setWindowTitle("Taekwondo Scoreboard - Spectator Display (HDMI)")
+        self.setStyleSheet(APP_STYLE)
+        
+        main_widget = QWidget()
+        main_layout = QHBoxLayout(main_widget)
+        main_layout.setContentsMargins(10, 10, 10, 10)
+        main_layout.setSpacing(10)
+        
+        # RED SPECTATOR SECTOR
+        self.red_panel = ColoredPanel(
+            "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #c62828, stop:1 #8e0000)",
+            border_color="rgba(255, 160, 160, 0.5)",
+            border_radius=22,
+            orientation='vertical'
+        )
+        self.red_name_lbl = QLabel(self.state.red_name)
+        self.red_name_lbl.setFont(QFont("Arial", 46, QFont.Weight.Bold))
+        self.red_name_lbl.setStyleSheet("color: #ffffff; background: transparent;")
+        self.red_name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.red_score_lbl = QLabel("0")
+        self.red_score_lbl.setFont(QFont("Arial", 180, QFont.Weight.Bold))
+        self.red_score_lbl.setStyleSheet("color: #ffffff; background: transparent;")
+        self.red_score_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.red_gam_lbl = QLabel("GAM: 0")
+        self.red_gam_lbl.setFont(QFont("Arial", 32, QFont.Weight.Bold))
+        self.red_gam_lbl.setStyleSheet("color: #ffcc00; background: transparent;")
+        self.red_gam_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.red_wins_lbl = QLabel("○ ○ ○")
+        self.red_wins_lbl.setFont(QFont("Arial", 46))
+        self.red_wins_lbl.setStyleSheet("color: #ffffff; background: transparent;")
+        self.red_wins_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.red_panel.layout.addWidget(self.red_name_lbl)
+        self.red_panel.layout.addStretch()
+        self.red_panel.layout.addWidget(self.red_score_lbl)
+        self.red_panel.layout.addStretch()
+        self.red_panel.layout.addWidget(self.red_gam_lbl)
+        self.red_panel.layout.addWidget(self.red_wins_lbl)
+        
+        # CENTER SPECTATOR PANEL
+        self.center_panel = ColoredPanel(
+            "#ffffff",
+            border_color="rgba(0, 0, 0, 0.15)",
+            border_radius=22,
+            orientation='vertical'
+        )
+        self.round_lbl = QLabel("ROUND 1 / 3")
+        self.round_lbl.setFont(QFont("Arial", 34, QFont.Weight.Bold))
+        self.round_lbl.setStyleSheet("color: #111111; background: transparent;")
+        self.round_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.bout_court_lbl = QLabel("BOUT: 01  |  COURT: A")
+        self.bout_court_lbl.setFont(QFont("Arial", 22, QFont.Weight.Bold))
+        self.bout_court_lbl.setStyleSheet("color: #444444; background: transparent;")
+        self.bout_court_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.timer_lbl = QLabel("2:00")
+        self.timer_lbl.setFont(QFont("Monospace", 100, QFont.Weight.Bold))
+        self.timer_lbl.setStyleSheet("color: #111111; background: transparent;")
+        self.timer_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.video_review_lbl = QLabel("")
+        self.video_review_lbl.setFont(QFont("Arial", 30, QFont.Weight.Bold))
+        self.video_review_lbl.setStyleSheet("color: #d84315; font-weight: bold; background: #fff3e0; border-radius: 8px; padding: 6px;")
+        self.video_review_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.video_review_lbl.setVisible(False)
+        
+        self.center_panel.layout.addWidget(self.round_lbl)
+        self.center_panel.layout.addWidget(self.bout_court_lbl)
+        self.center_panel.layout.addStretch()
+        self.center_panel.layout.addWidget(self.video_review_lbl)
+        self.center_panel.layout.addWidget(self.timer_lbl)
+        self.center_panel.layout.addStretch()
+        
+        # BLUE SPECTATOR SECTOR
+        self.blue_panel = ColoredPanel(
+            "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1565c0, stop:1 #0c438b)",
+            border_color="rgba(160, 205, 255, 0.5)",
+            border_radius=22,
+            orientation='vertical'
+        )
+        self.blue_name_lbl = QLabel(self.state.blue_name)
+        self.blue_name_lbl.setFont(QFont("Arial", 46, QFont.Weight.Bold))
+        self.blue_name_lbl.setStyleSheet("color: #ffffff; background: transparent;")
+        self.blue_name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.blue_score_lbl = QLabel("0")
+        self.blue_score_lbl.setFont(QFont("Arial", 180, QFont.Weight.Bold))
+        self.blue_score_lbl.setStyleSheet("color: #ffffff; background: transparent;")
+        self.blue_score_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.blue_gam_lbl = QLabel("GAM: 0")
+        self.blue_gam_lbl.setFont(QFont("Arial", 32, QFont.Weight.Bold))
+        self.blue_gam_lbl.setStyleSheet("color: #ffcc00; background: transparent;")
+        self.blue_gam_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.blue_wins_lbl = QLabel("○ ○ ○")
+        self.blue_wins_lbl.setFont(QFont("Arial", 46))
+        self.blue_wins_lbl.setStyleSheet("color: #ffffff; background: transparent;")
+        self.blue_wins_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.blue_panel.layout.addWidget(self.blue_name_lbl)
+        self.blue_panel.layout.addStretch()
+        self.blue_panel.layout.addWidget(self.blue_score_lbl)
+        self.blue_panel.layout.addStretch()
+        self.blue_panel.layout.addWidget(self.blue_gam_lbl)
+        self.blue_panel.layout.addWidget(self.blue_wins_lbl)
+        
+        main_layout.addWidget(self.red_panel, 5)
+        main_layout.addWidget(self.center_panel, 3)
+        main_layout.addWidget(self.blue_panel, 5)
+        self.setCentralWidget(main_widget)
+        
+    def update_display(self, is_timeout, timeout_remaining, is_video_review, wins_str_func):
+        self.red_name_lbl.setText(self.state.red_name)
+        self.blue_name_lbl.setText(self.state.blue_name)
+        self.red_score_lbl.setText(str(self.state.red_score))
+        self.blue_score_lbl.setText(str(self.state.blue_score))
+        self.red_gam_lbl.setText(f"GAM: {self.state.red_gam_jeom}")
+        self.blue_gam_lbl.setText(f"GAM: {self.state.blue_gam_jeom}")
+        self.red_wins_lbl.setText(wins_str_func(self.state.red_round_wins))
+        self.blue_wins_lbl.setText(wins_str_func(self.state.blue_round_wins))
+        self.round_lbl.setText(f"ROUND {self.state.current_round} / {self.state.total_rounds}")
+        self.bout_court_lbl.setText(f"BOUT: {self.state.bout:02d}  |  COURT: {self.state.court}")
+        
+        self.video_review_lbl.setVisible(is_video_review)
+        if is_video_review:
+            self.video_review_lbl.setText("VIDEO REVIEW")
+            
+        if is_timeout:
+            m = timeout_remaining // 60
+            s = timeout_remaining % 60
+            self.timer_lbl.setText(f"{m}:{s:02d}")
+            self.timer_lbl.setStyleSheet("color: #e65100; background: transparent;")
+        else:
+            m = self.state.timer_seconds // 60
+            s = self.state.timer_seconds % 60
+            self.timer_lbl.setText(f"{m}:{s:02d}")
+            self.timer_lbl.setStyleSheet("color: #111111; background: transparent;")
+            
+    def win_blink_step(self, winner_side, is_on):
+        if winner_side == 'red':
+            if is_on:
+                self.red_score_lbl.setFont(QFont("Arial", 130, QFont.Weight.Bold))
+                self.red_score_lbl.setStyleSheet("color: #ffd700; background-color: #550000; border-radius: 14px;")
+                self.red_score_lbl.setText("WIN")
+            else:
+                self.red_score_lbl.setText("")
+        elif winner_side == 'blue':
+            if is_on:
+                self.blue_score_lbl.setFont(QFont("Arial", 130, QFont.Weight.Bold))
+                self.blue_score_lbl.setStyleSheet("color: #ffd700; background-color: #000055; border-radius: 14px;")
+                self.blue_score_lbl.setText("WIN")
+            else:
+                self.blue_score_lbl.setText("")
+        elif winner_side == 'both':
+            if is_on:
+                self.red_score_lbl.setFont(QFont("Arial", 130, QFont.Weight.Bold))
+                self.red_score_lbl.setStyleSheet("color: #ffd700; background-color: #550000; border-radius: 14px;")
+                self.red_score_lbl.setText("WIN")
+                self.blue_score_lbl.setFont(QFont("Arial", 130, QFont.Weight.Bold))
+                self.blue_score_lbl.setStyleSheet("color: #ffd700; background-color: #000055; border-radius: 14px;")
+                self.blue_score_lbl.setText("WIN")
+            else:
+                self.red_score_lbl.setText("")
+                self.blue_score_lbl.setText("")
+
+    def reset_score_styles(self):
+        self.red_score_lbl.setFont(QFont("Arial", 180, QFont.Weight.Bold))
+        self.red_score_lbl.setStyleSheet("color: #ffffff; background: transparent;")
+        self.blue_score_lbl.setFont(QFont("Arial", 180, QFont.Weight.Bold))
+        self.blue_score_lbl.setStyleSheet("color: #ffffff; background: transparent;")
+
+    def keyPressEvent(self, event):
+        # Forward key events to main window so operator can control even if spectator window has focus
+        if self.parent_main:
+            self.parent_main.keyPressEvent(event)
+        else:
+            super().keyPressEvent(event)
+
+
 class MainWindow(QMainWindow):
-    def __init__(self, port):
+    def __init__(self, port, target_screen_idx=0, auto_cast=False):
         super().__init__()
         self.state = GameState()
         self.port = port
+        self.target_screen_idx = target_screen_idx
+        self.auto_cast = auto_cast
+        self.spectator_window = None
         self.server_thread = None
         
         self.signals = NetworkSignals()
@@ -423,7 +655,15 @@ class MainWindow(QMainWindow):
         self.blink_count = 0
         self.winner_side = None
         
+        QGuiApplication.instance().screenAdded.connect(self.on_screens_changed)
+        QGuiApplication.instance().screenRemoved.connect(self.on_screens_changed)
+        
         self.init_ui()
+        if self.target_screen_idx > 0:
+            self.move_to_screen(self.target_screen_idx)
+        if self.auto_cast:
+            QTimer.singleShot(500, self.toggle_hdmi_spectator)
+            
         self.start_server(self.port)
         self.update_ui()
         
@@ -805,6 +1045,8 @@ class MainWindow(QMainWindow):
         btn_next_round.clicked.connect(self.next_round_action)
         btn_reset_match = QPushButton("🔄 RESET")
         btn_reset_match.clicked.connect(self.reset_match_action)
+        self.btn_hdmi = QPushButton("🖥 CAST HDMI [F10]")
+        self.btn_hdmi.clicked.connect(self.toggle_hdmi_spectator)
         btn_settings = QPushButton("⚙ SETTINGS")
         btn_settings.clicked.connect(self.open_settings)
         btn_quit = QPushButton("✕ QUIT")
@@ -832,6 +1074,13 @@ class MainWindow(QMainWindow):
             """)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             bottom_bar_layout.addWidget(b)
+
+        self.btn_hdmi.setFont(QFont("Arial", 11, QFont.Weight.Bold))
+        self.btn_hdmi.setFixedHeight(38)
+        self.btn_hdmi.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_hdmi.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.update_hdmi_btn_text()
+        bottom_bar_layout.addWidget(self.btn_hdmi)
             
         btn_quit.setFont(QFont("Arial", 11, QFont.Weight.Bold))
         btn_quit.setFixedHeight(38)
@@ -866,6 +1115,122 @@ class MainWindow(QMainWindow):
         
         self.setCentralWidget(main_widget)
         
+    def on_screens_changed(self, *args):
+        self.update_hdmi_btn_text()
+
+    def update_hdmi_btn_text(self):
+        if not hasattr(self, 'btn_hdmi') or self.btn_hdmi is None:
+            return
+        screens = QGuiApplication.screens()
+        is_casting = self.spectator_window is not None and self.spectator_window.isVisible()
+        if is_casting:
+            self.btn_hdmi.setText("🖥 STOP CAST [F10]")
+            self.btn_hdmi.setStyleSheet("""
+                QPushButton {
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #00897b, stop:1 #004d40);
+                    color: #ffffff;
+                    border: 1.5px solid #80cbc4;
+                    border-radius: 19px;
+                    padding: 4px 14px;
+                    font-weight: bold;
+                }
+                QPushButton:hover {
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #26a69a, stop:1 #00695c);
+                    border: 1.5px solid #ffffff;
+                }
+                QPushButton:pressed {
+                    background: #00332c;
+                }
+            """)
+        else:
+            if len(screens) > 1:
+                self.btn_hdmi.setText("🖥 CAST HDMI [F10]")
+            else:
+                self.btn_hdmi.setText("🖥 CAST PREVIEW [F10]")
+            self.btn_hdmi.setStyleSheet("""
+                QPushButton {
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0277bd, stop:1 #01579b);
+                    color: #ffffff;
+                    border: 1px solid rgba(129, 212, 250, 0.5);
+                    border-radius: 19px;
+                    padding: 4px 14px;
+                    font-weight: bold;
+                }
+                QPushButton:hover {
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #039be5, stop:1 #0288d1);
+                    border: 1px solid #ffffff;
+                }
+                QPushButton:pressed {
+                    background: #013b68;
+                }
+            """)
+
+    def toggle_hdmi_spectator(self):
+        play_sound("sound_click.wav")
+        if self.spectator_window and self.spectator_window.isVisible():
+            self.spectator_window.close()
+            self.spectator_window = None
+            self.update_hdmi_btn_text()
+            return
+
+        self.spectator_window = SpectatorWindow(self.state, parent_main=self)
+        screens = QGuiApplication.screens()
+        
+        if len(screens) > 1:
+            # Multi-screen: find external display different from current window
+            curr_screen = self.screen()
+            target_screen = None
+            for s in screens:
+                if s != curr_screen:
+                    target_screen = s
+                    break
+            if not target_screen:
+                target_screen = screens[1]
+            
+            geom = target_screen.geometry()
+            self.spectator_window.setGeometry(geom)
+            self.spectator_window.showNormal()
+            if self.spectator_window.windowHandle():
+                self.spectator_window.windowHandle().setScreen(target_screen)
+            self.spectator_window.showFullScreen()
+        else:
+            # Single screen: open as windowed spectator preview
+            self.spectator_window.resize(1024, 576)
+            self.spectator_window.showNormal()
+            
+        self.update_spectator()
+        self.update_hdmi_btn_text()
+
+    def update_spectator(self):
+        if self.spectator_window and self.spectator_window.isVisible():
+            is_vr = self.video_review_lbl.isVisible()
+            self.spectator_window.update_display(
+                self.is_timeout,
+                self.timeout_remaining,
+                is_vr,
+                self.get_wins_str
+            )
+
+    def move_to_screen(self, screen_idx):
+        screens = QGuiApplication.screens()
+        if 0 <= screen_idx < len(screens):
+            target = screens[screen_idx]
+            was_fs = self.isFullScreen()
+            self.showNormal()
+            geom = target.geometry()
+            self.move(geom.left() + 40, geom.top() + 40)
+            if self.windowHandle():
+                self.windowHandle().setScreen(target)
+            if was_fs:
+                self.showFullScreen()
+            self.target_screen_idx = screen_idx
+
+    def cycle_screen(self):
+        screens = QGuiApplication.screens()
+        if len(screens) > 1:
+            next_idx = (self.target_screen_idx + 1) % len(screens)
+            self.move_to_screen(next_idx)
+
     def start_server(self, port):
         if self.server_thread:
             self.server_thread.stop()
@@ -953,6 +1318,8 @@ class MainWindow(QMainWindow):
             s = self.state.timer_seconds % 60
             self.timer_lbl.setText(f"{m}:{s:02d}")
             self.timer_lbl.setStyleSheet("color: #111111; background: transparent;")
+            
+        self.update_spectator()
 
     def start_timer(self):
         if self.is_blinking_win:
@@ -963,6 +1330,7 @@ class MainWindow(QMainWindow):
             if not self.is_timeout and self.state.timer_seconds == self.state.round_duration:
                 play_sound("bronze_bell.ogg")
             self.video_review_lbl.setVisible(False)
+            self.update_spectator()
             
     def pause_timer(self):
         play_sound("sound_click.wav")
@@ -1045,6 +1413,9 @@ class MainWindow(QMainWindow):
         is_on = (self.blink_count % 2 == 0)
         self.blink_count += 1
         
+        if self.spectator_window and self.spectator_window.isVisible():
+            self.spectator_window.win_blink_step(self.winner_side, is_on)
+
         if self.winner_side == 'red':
             if is_on:
                 self.red_score_lbl.setFont(QFont("Arial", 110, QFont.Weight.Bold))
@@ -1095,6 +1466,9 @@ class MainWindow(QMainWindow):
         self.blue_score_lbl.setFont(QFont("Arial", 160, QFont.Weight.Bold))
         self.blue_score_lbl.setStyleSheet("color: #ffffff; background-color: transparent;")
         
+        if self.spectator_window and self.spectator_window.isVisible():
+            self.spectator_window.reset_score_styles()
+            
         self.broadcast_state()
         self.update_ui()
 
@@ -1111,6 +1485,7 @@ class MainWindow(QMainWindow):
         self.timer.stop()
         self.video_review_lbl.setText("VIDEO REVIEW")
         self.video_review_lbl.setVisible(True)
+        self.update_spectator()
         
     def rsc_action(self):
         if self.is_blinking_win:
@@ -1185,6 +1560,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if self.server_thread:
             self.server_thread.stop()
+        if self.spectator_window:
+            self.spectator_window.close()
         event.accept()
         QApplication.instance().quit()
 
@@ -1220,6 +1597,10 @@ class MainWindow(QMainWindow):
                 self.start_timer()
         elif key == Qt.Key.Key_Escape:
             self.quit_app_action()
+        elif key == Qt.Key.Key_F9:
+            self.cycle_screen()
+        elif key == Qt.Key.Key_F10:
+            self.toggle_hdmi_spectator()
         elif key == Qt.Key.Key_F11:
             if self.isFullScreen():
                 self.showNormal()
@@ -1229,9 +1610,11 @@ class MainWindow(QMainWindow):
             super().keyPressEvent(event)
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=5555)
-    parser.add_argument("--check", action="store_true")
+    parser = argparse.ArgumentParser(description="Taekwondo Scoreboard System with Dual-Display HDMI Cast")
+    parser.add_argument("--port", type=int, default=5555, help="TCP Server port for sensor clients")
+    parser.add_argument("--screen", type=int, default=0, help="Display index for main control window (default 0)")
+    parser.add_argument("--cast", action="store_true", help="Auto-cast spectator display to external HDMI screen on startup")
+    parser.add_argument("--check", action="store_true", help="Perform syntax check only")
     args = parser.parse_args()
     
     if args.check:
@@ -1239,7 +1622,7 @@ def main():
         sys.exit(0)
         
     app = QApplication(sys.argv)
-    window = MainWindow(args.port)
+    window = MainWindow(args.port, target_screen_idx=args.screen, auto_cast=args.cast)
     sys.exit(app.exec())
 
 if __name__ == "__main__":
