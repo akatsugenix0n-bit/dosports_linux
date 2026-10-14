@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
     QLabel, QPushButton, QDialog, QFormLayout, 
     QLineEdit, QSpinBox, QMessageBox, QInputDialog, QFrame, QGroupBox,
-    QSizePolicy, QComboBox
+    QSizePolicy, QComboBox, QCheckBox
 )
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject
 from PyQt6.QtGui import QFont, QGuiApplication
@@ -305,6 +305,13 @@ class SettingsDialog(QDialog):
         btn_cast_hdmi.clicked.connect(self.cast_hdmi)
         hdmi_row.addWidget(btn_cast_hdmi)
         disp_layout.addLayout(hdmi_row)
+
+        auto_cast_val = getattr(self.parent_window, 'auto_cast', True) if self.parent_window else True
+        self.auto_cast_cb = QCheckBox("⚡ Automatically detect HDMI & cast spectator scoreboard to TV")
+        self.auto_cast_cb.setChecked(auto_cast_val)
+        self.auto_cast_cb.setStyleSheet("color: #80cbc4; font-weight: bold; font-size: 10pt; padding: 4px 0px;")
+        disp_layout.addWidget(self.auto_cast_cb)
+        
         disp_box.setLayout(disp_layout)
 
         # Window controls
@@ -380,7 +387,8 @@ class SettingsDialog(QDialog):
             "court": self.court_edit.text(),
             "round_duration": self.round_dur_spin.value(),
             "total_rounds": self.total_rounds_spin.value(),
-            "port": self.port_spin.value()
+            "port": self.port_spin.value(),
+            "auto_cast": self.auto_cast_cb.isChecked()
         }
 
 class ColoredPanel(QFrame):
@@ -437,6 +445,23 @@ class DockTray(QFrame):
         self.layout.setContentsMargins(6, 10, 6, 10)
         self.layout.setSpacing(8)
         self.setLayout(self.layout)
+
+
+def check_hdmi_sysfs():
+    """Check Linux sysfs DRM subsystem for connected HDMI outputs."""
+    try:
+        drm_path = "/sys/class/drm"
+        if os.path.exists(drm_path):
+            for entry in os.listdir(drm_path):
+                if "HDMI" in entry.upper():
+                    status_file = os.path.join(drm_path, entry, "status")
+                    if os.path.exists(status_file):
+                        with open(status_file, "r") as f:
+                            if f.read().strip().lower() == "connected":
+                                return True
+    except Exception:
+        pass
+    return False
 
 
 class SpectatorWindow(QMainWindow):
@@ -630,13 +655,17 @@ class SpectatorWindow(QMainWindow):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, port, target_screen_idx=0, auto_cast=False):
+    def __init__(self, port, target_screen_idx=0, auto_cast=True):
         super().__init__()
         self.state = GameState()
         self.port = port
         self.target_screen_idx = target_screen_idx
         self.auto_cast = auto_cast
         self.spectator_window = None
+        self.is_preview_mode = False
+        self.manually_stopped = False
+        self.last_screen_count = len(QGuiApplication.screens())
+        self.last_hdmi_connected = check_hdmi_sysfs()
         self.server_thread = None
         
         self.signals = NetworkSignals()
@@ -655,14 +684,21 @@ class MainWindow(QMainWindow):
         self.blink_count = 0
         self.winner_side = None
         
-        QGuiApplication.instance().screenAdded.connect(self.on_screens_changed)
-        QGuiApplication.instance().screenRemoved.connect(self.on_screens_changed)
+        # Screen change signals from Qt
+        QGuiApplication.instance().screenAdded.connect(self.on_screen_added)
+        QGuiApplication.instance().screenRemoved.connect(self.on_screen_removed)
+        
+        # Periodic auto-detection timer (every 1.5 seconds)
+        self.hdmi_poll_timer = QTimer(self)
+        self.hdmi_poll_timer.timeout.connect(self.check_hdmi_auto)
+        self.hdmi_poll_timer.start(1500)
         
         self.init_ui()
         if self.target_screen_idx > 0:
             self.move_to_screen(self.target_screen_idx)
+            
         if self.auto_cast:
-            QTimer.singleShot(500, self.toggle_hdmi_spectator)
+            QTimer.singleShot(400, self.check_hdmi_auto)
             
         self.start_server(self.port)
         self.update_ui()
@@ -1115,16 +1151,126 @@ class MainWindow(QMainWindow):
         
         self.setCentralWidget(main_widget)
         
-    def on_screens_changed(self, *args):
+    def on_screen_added(self, screen):
+        self.manually_stopped = False
+        self.check_hdmi_auto()
+
+    def on_screen_removed(self, screen):
+        self.manually_stopped = False
+        self.check_hdmi_auto()
+
+    def check_hdmi_auto(self):
+        screens = QGuiApplication.screens()
+        screen_count = len(screens)
+        hdmi_connected = check_hdmi_sysfs()
+        
+        hardware_changed = (screen_count != self.last_screen_count) or (hdmi_connected != self.last_hdmi_connected)
+        if hardware_changed:
+            self.last_screen_count = screen_count
+            self.last_hdmi_connected = hdmi_connected
+            self.manually_stopped = False
+            
+        if not self.auto_cast:
+            self.update_hdmi_btn_text()
+            return
+
+        has_external = (screen_count > 1)
+        
+        if has_external:
+            if not self.manually_stopped:
+                # If spectator is not open, or if it was in single-screen preview mode, open full-screen on external display
+                if self.spectator_window is None or not self.spectator_window.isVisible() or self.is_preview_mode:
+                    if self.spectator_window and self.is_preview_mode:
+                        self.stop_spectator()
+                    ext_screen = self.get_external_screen()
+                    if ext_screen:
+                        self.start_spectator(ext_screen)
+        else:
+            # Single monitor connected (HDMI unplugged)
+            # If spectator window was open full-screen on external display, close it automatically
+            if self.spectator_window and self.spectator_window.isVisible() and not self.is_preview_mode:
+                self.stop_spectator()
+                
         self.update_hdmi_btn_text()
+
+    def get_external_screen(self):
+        screens = QGuiApplication.screens()
+        if len(screens) <= 1:
+            return None
+            
+        # 1. Prefer screen with 'HDMI' in its name
+        for s in screens:
+            if "HDMI" in s.name().upper():
+                return s
+                
+        # 2. Prefer any external port (DP, VGA, TV) except internal eDP
+        for s in screens:
+            name_u = s.name().upper()
+            if any(ext in name_u for ext in ["DP-", "DISPLAYPORT", "VGA", "TV"]):
+                if not name_u.startswith("EDP"):
+                    return s
+
+        # 3. Any screen that is not the main operator window's screen
+        curr_screen = self.screen()
+        for s in screens:
+            if s != curr_screen:
+                return s
+                
+        return screens[1]
+
+    def start_spectator(self, target_screen=None):
+        if self.spectator_window and self.spectator_window.isVisible():
+            return
+            
+        self.spectator_window = SpectatorWindow(self.state, parent_main=self)
+        screens = QGuiApplication.screens()
+        
+        if target_screen is None:
+            target_screen = self.get_external_screen()
+            
+        if target_screen is not None:
+            self.is_preview_mode = False
+            geom = target_screen.geometry()
+            self.spectator_window.setGeometry(geom)
+            self.spectator_window.showNormal()
+            if self.spectator_window.windowHandle():
+                self.spectator_window.windowHandle().setScreen(target_screen)
+            self.spectator_window.showFullScreen()
+        else:
+            self.is_preview_mode = True
+            self.spectator_window.resize(1024, 576)
+            self.spectator_window.showNormal()
+            
+        self.update_spectator()
+        self.update_hdmi_btn_text()
+
+    def stop_spectator(self):
+        if self.spectator_window:
+            self.spectator_window.close()
+            self.spectator_window = None
+        self.is_preview_mode = False
+        self.update_hdmi_btn_text()
+
+    def toggle_hdmi_spectator(self):
+        play_sound("sound_click.wav")
+        if self.spectator_window and self.spectator_window.isVisible():
+            self.manually_stopped = True
+            self.stop_spectator()
+        else:
+            self.manually_stopped = False
+            self.start_spectator()
 
     def update_hdmi_btn_text(self):
         if not hasattr(self, 'btn_hdmi') or self.btn_hdmi is None:
             return
         screens = QGuiApplication.screens()
         is_casting = self.spectator_window is not None and self.spectator_window.isVisible()
+        
         if is_casting:
-            self.btn_hdmi.setText("🖥 STOP CAST [F10]")
+            if not self.is_preview_mode:
+                self.btn_hdmi.setText("🖥 AUTO-CASTING HDMI [F10]")
+            else:
+                self.btn_hdmi.setText("🖥 PREVIEW OPEN [F10]")
             self.btn_hdmi.setStyleSheet("""
                 QPushButton {
                     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #00897b, stop:1 #004d40);
@@ -1144,62 +1290,44 @@ class MainWindow(QMainWindow):
             """)
         else:
             if len(screens) > 1:
-                self.btn_hdmi.setText("🖥 CAST HDMI [F10]")
+                self.btn_hdmi.setText("🖥 HDMI READY [F10]")
+                self.btn_hdmi.setStyleSheet("""
+                    QPushButton {
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0277bd, stop:1 #01579b);
+                        color: #ffffff;
+                        border: 1px solid rgba(129, 212, 250, 0.5);
+                        border-radius: 19px;
+                        padding: 4px 14px;
+                        font-weight: bold;
+                    }
+                    QPushButton:hover {
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #039be5, stop:1 #0288d1);
+                        border: 1px solid #ffffff;
+                    }
+                    QPushButton:pressed {
+                        background: #013b68;
+                    }
+                """)
             else:
-                self.btn_hdmi.setText("🖥 CAST PREVIEW [F10]")
-            self.btn_hdmi.setStyleSheet("""
-                QPushButton {
-                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0277bd, stop:1 #01579b);
-                    color: #ffffff;
-                    border: 1px solid rgba(129, 212, 250, 0.5);
-                    border-radius: 19px;
-                    padding: 4px 14px;
-                    font-weight: bold;
-                }
-                QPushButton:hover {
-                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #039be5, stop:1 #0288d1);
-                    border: 1px solid #ffffff;
-                }
-                QPushButton:pressed {
-                    background: #013b68;
-                }
-            """)
-
-    def toggle_hdmi_spectator(self):
-        play_sound("sound_click.wav")
-        if self.spectator_window and self.spectator_window.isVisible():
-            self.spectator_window.close()
-            self.spectator_window = None
-            self.update_hdmi_btn_text()
-            return
-
-        self.spectator_window = SpectatorWindow(self.state, parent_main=self)
-        screens = QGuiApplication.screens()
-        
-        if len(screens) > 1:
-            # Multi-screen: find external display different from current window
-            curr_screen = self.screen()
-            target_screen = None
-            for s in screens:
-                if s != curr_screen:
-                    target_screen = s
-                    break
-            if not target_screen:
-                target_screen = screens[1]
-            
-            geom = target_screen.geometry()
-            self.spectator_window.setGeometry(geom)
-            self.spectator_window.showNormal()
-            if self.spectator_window.windowHandle():
-                self.spectator_window.windowHandle().setScreen(target_screen)
-            self.spectator_window.showFullScreen()
-        else:
-            # Single screen: open as windowed spectator preview
-            self.spectator_window.resize(1024, 576)
-            self.spectator_window.showNormal()
-            
-        self.update_spectator()
-        self.update_hdmi_btn_text()
+                self.btn_hdmi.setText("🖥 NO HDMI (PREVIEW) [F10]")
+                self.btn_hdmi.setStyleSheet("""
+                    QPushButton {
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #424242, stop:1 #262626);
+                        color: #bbbbbb;
+                        border: 1px solid rgba(255, 255, 255, 0.2);
+                        border-radius: 19px;
+                        padding: 4px 14px;
+                        font-weight: bold;
+                    }
+                    QPushButton:hover {
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #555555, stop:1 #333333);
+                        border: 1px solid #ffffff;
+                        color: #ffffff;
+                    }
+                    QPushButton:pressed {
+                        background: #1a1a1a;
+                    }
+                """)
 
     def update_spectator(self):
         if self.spectator_window and self.spectator_window.isVisible():
@@ -1539,6 +1667,11 @@ class MainWindow(QMainWindow):
             if self.state.timer_seconds > self.state.round_duration:
                 self.state.timer_seconds = self.state.round_duration
                 
+            if "auto_cast" in vals:
+                self.auto_cast = vals["auto_cast"]
+                if self.auto_cast:
+                    self.check_hdmi_auto()
+
             new_port = vals["port"]
             if new_port != self.port:
                 self.port = new_port
@@ -1558,6 +1691,8 @@ class MainWindow(QMainWindow):
             self.close()
 
     def closeEvent(self, event):
+        if hasattr(self, 'hdmi_poll_timer') and self.hdmi_poll_timer.isActive():
+            self.hdmi_poll_timer.stop()
         if self.server_thread:
             self.server_thread.stop()
         if self.spectator_window:
@@ -1610,10 +1745,11 @@ class MainWindow(QMainWindow):
             super().keyPressEvent(event)
 
 def main():
-    parser = argparse.ArgumentParser(description="Taekwondo Scoreboard System with Dual-Display HDMI Cast")
+    parser = argparse.ArgumentParser(description="Taekwondo Scoreboard System with Dual-Display HDMI Auto-Cast")
     parser.add_argument("--port", type=int, default=5555, help="TCP Server port for sensor clients")
     parser.add_argument("--screen", type=int, default=0, help="Display index for main control window (default 0)")
-    parser.add_argument("--cast", action="store_true", help="Auto-cast spectator display to external HDMI screen on startup")
+    parser.add_argument("--no-auto-cast", action="store_true", help="Disable automatic HDMI detection and auto-cast")
+    parser.add_argument("--cast", action="store_true", help="Force immediate cast on startup (auto-cast is on by default)")
     parser.add_argument("--check", action="store_true", help="Perform syntax check only")
     args = parser.parse_args()
     
@@ -1622,7 +1758,7 @@ def main():
         sys.exit(0)
         
     app = QApplication(sys.argv)
-    window = MainWindow(args.port, target_screen_idx=args.screen, auto_cast=args.cast)
+    window = MainWindow(args.port, target_screen_idx=args.screen, auto_cast=not args.no_auto_cast)
     sys.exit(app.exec())
 
 if __name__ == "__main__":

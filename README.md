@@ -80,13 +80,15 @@ python3 main.py
 | **`F11`** | Fullscreen Toggle | Toggles fullscreen / windowed |
 | **`Esc`** | Exit / Quit | Prompts to close application |
 
-## Dual-Display HDMI Spectator Output
+## Automatic Dual-Display & HDMI Detection (Plug-and-Play)
 
-When an HDMI cable is plugged into a TV or projector:
-- **Primary Screen (Laptop):** Full referee/operator console with side buttons, docking trays, round controls, and settings.
-- **External HDMI Screen (TV):** Clean, distraction-free spectator display featuring huge red & blue score sectors, round wins dots, and center match clock with video review banners.
-- **Synchronized Events:** All score updates, timer countdowns, video reviews, timeouts, and Round 3 winner celebration (7 blinks with `WIN`) synchronize in real-time.
-- **Key Forwarding:** Even if the TV screen is accidentally focused, all referee hotkeys continue to work seamlessly.
+The app now features **fully automatic HDMI detection**:
+- **Zero Configuration Needed:** Simply plug an HDMI cable into your laptop connected to a TV or projector.
+- **Auto-Detection on Launch:** If HDMI is already connected when you launch `./run.sh`, the clean spectator scoreboard opens automatically on the TV in full screen.
+- **Dynamic Hotplug at Runtime:** If you plug in the HDMI cable while a match is ongoing, the system detects it within a second and immediately projects the live spectator scoreboard to the TV.
+- **Auto-Close on Unplug:** When the HDMI cable is unplugged, the spectator window closes automatically.
+- **Manual Control Overrides:** You can still press <kbd>F10</kbd> or click the button to manually start/stop casting or test in preview mode.
+- **Settings Toggle:** You can enable or disable automatic detection anytime in the Settings dialog.
 
 ## Layout
 
