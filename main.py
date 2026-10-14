@@ -92,11 +92,12 @@ def play_sound(filename):
     _sound_mgr.play(filename)
 
 APP_STYLE = """
-QMainWindow, QWidget { background-color: #1a1a1a; color: #ffffff; font-family: 'Arial'; }
-QPushButton { border-radius: 6px; padding: 6px 12px; font-weight: bold; background-color: #444; border: 1px solid #555; }
+QMainWindow { background-color: #111113; color: #ffffff; font-family: 'Arial'; }
+QWidget { font-family: 'Arial'; }
+QPushButton { border-radius: 6px; padding: 6px 12px; font-weight: bold; background-color: #444; border: 1px solid #555; color: #ffffff; }
 QPushButton:hover { background-color: #555; }
 QPushButton:pressed { background-color: #333; }
-QLabel { color: #ffffff; }
+QLabel { color: #ffffff; background: transparent; }
 """
 
 @dataclass
@@ -389,10 +390,10 @@ class DockTray(QFrame):
             QFrame#{obj_name} {{
                 background: {bg};
                 border: 1.5px solid {border};
-                border-radius: 22px;
+                border-radius: 24px;
             }}
         """)
-        self.setFixedWidth(145)
+        self.setFixedWidth(86)
         self.layout = QVBoxLayout()
         self.layout.setContentsMargins(6, 10, 6, 10)
         self.layout.setSpacing(8)
@@ -439,13 +440,13 @@ class MainWindow(QMainWindow):
         top_layout = QHBoxLayout()
         top_layout.setSpacing(8)
         
-        # SIDE CONTROL BUTTONS CREATOR (Slim Capsule / Pill Shape, No Numbers)
+        # SIDE CONTROL BUTTONS CREATOR (Vertical Capsule / Pill Shape, No Numbers)
         def create_dock_btn(title, key_hint, btn_type, callback):
-            text = f"{title} [{key_hint}]" if key_hint else title
+            text = f"{title}\n[{key_hint}]" if key_hint else title
             b = QPushButton(text)
-            b.setFont(QFont("Arial", 11, QFont.Weight.Bold))
+            b.setFont(QFont("Arial", 10, QFont.Weight.Bold))
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setFixedHeight(42)
+            b.setFixedSize(70, 84)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             
             if btn_type == 'red':
@@ -454,8 +455,9 @@ class MainWindow(QMainWindow):
                         background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #d32f2f, stop:1 #9b1111);
                         color: #ffffff;
                         border: 1.5px solid rgba(255, 200, 200, 0.7);
-                        border-radius: 21px;
-                        padding: 2px 6px;
+                        border-radius: 35px;
+                        padding: 2px 2px;
+                        text-align: center;
                     }
                     QPushButton:hover {
                         background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ef5350, stop:1 #b71c1c);
@@ -471,8 +473,9 @@ class MainWindow(QMainWindow):
                         background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1976d2, stop:1 #0d47a1);
                         color: #ffffff;
                         border: 1.5px solid rgba(200, 230, 255, 0.7);
-                        border-radius: 21px;
-                        padding: 2px 6px;
+                        border-radius: 35px;
+                        padding: 2px 2px;
+                        text-align: center;
                     }
                     QPushButton:hover {
                         background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #42a5f5, stop:1 #1565c0);
@@ -488,8 +491,9 @@ class MainWindow(QMainWindow):
                         background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ff9800, stop:1 #d86900);
                         color: #ffffff;
                         border: 1.5px solid rgba(255, 235, 180, 0.85);
-                        border-radius: 21px;
-                        padding: 2px 6px;
+                        border-radius: 35px;
+                        padding: 2px 2px;
+                        text-align: center;
                     }
                     QPushButton:hover {
                         background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffb74d, stop:1 #f57c00);
@@ -505,8 +509,9 @@ class MainWindow(QMainWindow):
                         background: rgba(30, 0, 0, 0.65);
                         color: #ffcccc;
                         border: 1.5px solid rgba(255, 130, 130, 0.5);
-                        border-radius: 21px;
-                        padding: 2px 6px;
+                        border-radius: 35px;
+                        padding: 2px 2px;
+                        text-align: center;
                     }
                     QPushButton:hover {
                         background: rgba(50, 0, 0, 0.85);
@@ -523,8 +528,9 @@ class MainWindow(QMainWindow):
                         background: rgba(0, 15, 35, 0.65);
                         color: #cce5ff;
                         border: 1.5px solid rgba(130, 180, 255, 0.5);
-                        border-radius: 21px;
-                        padding: 2px 6px;
+                        border-radius: 35px;
+                        padding: 2px 2px;
+                        text-align: center;
                     }
                     QPushButton:hover {
                         background: rgba(0, 25, 60, 0.85);
@@ -538,15 +544,15 @@ class MainWindow(QMainWindow):
             b.clicked.connect(callback)
             return b
 
-        # RED PANEL (Lighter vibrant red sector extending all the way to the side)
+        # RED PANEL (Vibrant lighter red sector extending all the way to the side)
         self.red_panel = ColoredPanel(
-            "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #b71c1c, stop:1 #880e0e)",
-            border_color="rgba(255, 140, 140, 0.45)",
+            "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #c62828, stop:1 #8e0000)",
+            border_color="rgba(255, 160, 160, 0.5)",
             border_radius=20,
             orientation='horizontal'
         )
         
-        # Red Dock Tray (Thinner, no numbers on buttons, no title)
+        # Red Dock Tray (Vertical pill buttons, no numbers on buttons, no title)
         red_dock = DockTray(theme_color='red')
         red_dock.layout.addWidget(create_dock_btn("Punch", "A", "red", lambda: self.mod_score('red', 1)))
         red_dock.layout.addWidget(create_dock_btn("Chest", "S", "red", lambda: self.mod_score('red', 2)))
@@ -555,6 +561,7 @@ class MainWindow(QMainWindow):
         red_dock.layout.addWidget(create_dock_btn("Deduct", "", "deduct_red", lambda: self.mod_score('red', -1)))
         
         red_dock_col = QWidget()
+        red_dock_col.setStyleSheet("background: transparent;")
         red_dock_layout = QVBoxLayout(red_dock_col)
         red_dock_layout.setContentsMargins(0, 0, 0, 0)
         red_dock_layout.setSpacing(0)
@@ -565,22 +572,26 @@ class MainWindow(QMainWindow):
         # Red Score Display
         self.red_name_lbl = QLabel(self.state.red_name)
         self.red_name_lbl.setFont(QFont("Arial", 40, QFont.Weight.Bold))
+        self.red_name_lbl.setStyleSheet("color: #ffffff; background: transparent;")
         self.red_name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.red_score_lbl = QLabel("0")
         self.red_score_lbl.setFont(QFont("Arial", 160, QFont.Weight.Bold))
+        self.red_score_lbl.setStyleSheet("color: #ffffff; background: transparent;")
         self.red_score_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.red_gam_lbl = QLabel("GAM: 0")
         self.red_gam_lbl.setFont(QFont("Arial", 30, QFont.Weight.Bold))
-        self.red_gam_lbl.setStyleSheet("color: #ffcc00;")
+        self.red_gam_lbl.setStyleSheet("color: #ffcc00; background: transparent;")
         self.red_gam_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.red_wins_lbl = QLabel("○ ○ ○")
         self.red_wins_lbl.setFont(QFont("Arial", 40))
+        self.red_wins_lbl.setStyleSheet("color: #ffffff; background: transparent;")
         self.red_wins_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         red_score_col = QWidget()
+        red_score_col.setStyleSheet("background: transparent;")
         red_score_layout = QVBoxLayout(red_score_col)
         red_score_layout.setContentsMargins(0, 0, 0, 0)
         red_score_layout.addWidget(self.red_name_lbl)
@@ -593,29 +604,31 @@ class MainWindow(QMainWindow):
         self.red_panel.layout.addWidget(red_dock_col, 0)
         self.red_panel.layout.addWidget(red_score_col, 1)
         
-        # CENTER PANEL
+        # CENTER PANEL (White background behind timer)
         self.center_panel = ColoredPanel(
-            "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #222226, stop:1 #141416)",
-            border_color="rgba(255, 255, 255, 0.12)",
+            "#ffffff",
+            border_color="rgba(0, 0, 0, 0.15)",
             border_radius=20,
             orientation='vertical'
         )
         self.round_lbl = QLabel("ROUND 1 / 3")
-        self.round_lbl.setFont(QFont("Arial", 30, QFont.Weight.Bold))
+        self.round_lbl.setFont(QFont("Arial", 28, QFont.Weight.Bold))
+        self.round_lbl.setStyleSheet("color: #111111; background: transparent;")
         self.round_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.bout_court_lbl = QLabel("BOUT: 01  |  COURT: A")
-        self.bout_court_lbl.setFont(QFont("Arial", 20))
+        self.bout_court_lbl.setFont(QFont("Arial", 18, QFont.Weight.Bold))
+        self.bout_court_lbl.setStyleSheet("color: #444444; background: transparent;")
         self.bout_court_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.timer_lbl = QLabel("2:00")
         self.timer_lbl.setFont(QFont("Monospace", 90, QFont.Weight.Bold))
-        self.timer_lbl.setStyleSheet("color: #ffffff;")
+        self.timer_lbl.setStyleSheet("color: #111111; background: transparent;")
         self.timer_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.video_review_lbl = QLabel("")
         self.video_review_lbl.setFont(QFont("Arial", 25, QFont.Weight.Bold))
-        self.video_review_lbl.setStyleSheet("color: #ffff00;")
+        self.video_review_lbl.setStyleSheet("color: #d84315; font-weight: bold; background: #fff3e0; border-radius: 8px; padding: 4px;")
         self.video_review_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.video_review_lbl.setVisible(False)
         
@@ -698,10 +711,10 @@ class MainWindow(QMainWindow):
         self.center_panel.layout.addWidget(btn_pause)
         self.center_panel.layout.addWidget(btn_reset)
         
-        # BLUE PANEL (Lighter vibrant blue sector extending all the way to the side)
+        # BLUE PANEL (Vibrant lighter blue sector extending all the way to the side)
         self.blue_panel = ColoredPanel(
             "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1565c0, stop:1 #0c438b)",
-            border_color="rgba(140, 190, 255, 0.45)",
+            border_color="rgba(160, 205, 255, 0.5)",
             border_radius=20,
             orientation='horizontal'
         )
@@ -709,22 +722,26 @@ class MainWindow(QMainWindow):
         # Blue Score Display
         self.blue_name_lbl = QLabel(self.state.blue_name)
         self.blue_name_lbl.setFont(QFont("Arial", 40, QFont.Weight.Bold))
+        self.blue_name_lbl.setStyleSheet("color: #ffffff; background: transparent;")
         self.blue_name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.blue_score_lbl = QLabel("0")
         self.blue_score_lbl.setFont(QFont("Arial", 160, QFont.Weight.Bold))
+        self.blue_score_lbl.setStyleSheet("color: #ffffff; background: transparent;")
         self.blue_score_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.blue_gam_lbl = QLabel("GAM: 0")
         self.blue_gam_lbl.setFont(QFont("Arial", 30, QFont.Weight.Bold))
-        self.blue_gam_lbl.setStyleSheet("color: #ffcc00;")
+        self.blue_gam_lbl.setStyleSheet("color: #ffcc00; background: transparent;")
         self.blue_gam_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.blue_wins_lbl = QLabel("○ ○ ○")
         self.blue_wins_lbl.setFont(QFont("Arial", 40))
+        self.blue_wins_lbl.setStyleSheet("color: #ffffff; background: transparent;")
         self.blue_wins_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         blue_score_col = QWidget()
+        blue_score_col.setStyleSheet("background: transparent;")
         blue_score_layout = QVBoxLayout(blue_score_col)
         blue_score_layout.setContentsMargins(0, 0, 0, 0)
         blue_score_layout.addWidget(self.blue_name_lbl)
@@ -734,7 +751,7 @@ class MainWindow(QMainWindow):
         blue_score_layout.addWidget(self.blue_gam_lbl)
         blue_score_layout.addWidget(self.blue_wins_lbl)
         
-        # Blue Dock Tray (Thinner, no numbers on buttons, no title)
+        # Blue Dock Tray (Vertical pill buttons, no numbers on buttons, no title)
         blue_dock = DockTray(theme_color='blue')
         blue_dock.layout.addWidget(create_dock_btn("Punch", "J", "blue", lambda: self.mod_score('blue', 1)))
         blue_dock.layout.addWidget(create_dock_btn("Chest", "K", "blue", lambda: self.mod_score('blue', 2)))
@@ -743,6 +760,7 @@ class MainWindow(QMainWindow):
         blue_dock.layout.addWidget(create_dock_btn("Deduct", "", "deduct_blue", lambda: self.mod_score('blue', -1)))
         
         blue_dock_col = QWidget()
+        blue_dock_col.setStyleSheet("background: transparent;")
         blue_dock_layout = QVBoxLayout(blue_dock_col)
         blue_dock_layout.setContentsMargins(0, 0, 0, 0)
         blue_dock_layout.setSpacing(0)
@@ -929,12 +947,12 @@ class MainWindow(QMainWindow):
             m = self.timeout_remaining // 60
             s = self.timeout_remaining % 60
             self.timer_lbl.setText(f"{m}:{s:02d}")
-            self.timer_lbl.setStyleSheet("color: #ffaa00;")
+            self.timer_lbl.setStyleSheet("color: #e65100; background: transparent;")
         else:
             m = self.state.timer_seconds // 60
             s = self.state.timer_seconds % 60
             self.timer_lbl.setText(f"{m}:{s:02d}")
-            self.timer_lbl.setStyleSheet("color: #ffffff;")
+            self.timer_lbl.setStyleSheet("color: #111111; background: transparent;")
 
     def start_timer(self):
         if self.is_blinking_win:
