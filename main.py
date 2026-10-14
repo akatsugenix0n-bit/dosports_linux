@@ -345,7 +345,7 @@ class SettingsDialog(QDialog):
 
 class ColoredPanel(QFrame):
     _counter = 0
-    def __init__(self, color_hex, parent=None, border_color="rgba(255, 255, 255, 0.1)", border_radius=22):
+    def __init__(self, color_style, parent=None, border_color="rgba(255, 255, 255, 0.1)", border_radius=20, orientation='vertical'):
         super().__init__(parent)
         ColoredPanel._counter += 1
         obj_name = f"cpanel_{ColoredPanel._counter}"
@@ -353,13 +353,19 @@ class ColoredPanel(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
             QFrame#{obj_name} {{
-                background-color: {color_hex};
+                background: {color_style};
                 border-radius: {border_radius}px;
                 border: 1.5px solid {border_color};
             }}
         """)
-        self.layout = QVBoxLayout()
-        self.layout.setContentsMargins(16, 20, 16, 20)
+        if orientation == 'horizontal':
+            self.layout = QHBoxLayout()
+            self.layout.setContentsMargins(14, 14, 14, 14)
+            self.layout.setSpacing(10)
+        else:
+            self.layout = QVBoxLayout()
+            self.layout.setContentsMargins(16, 20, 16, 20)
+            self.layout.setSpacing(10)
         self.setLayout(self.layout)
 
 class DockTray(QFrame):
@@ -373,23 +379,23 @@ class DockTray(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         
         if theme_color == 'red':
-            bg = "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(42, 10, 10, 0.94), stop:1 rgba(20, 5, 5, 0.97))"
-            border = "rgba(255, 80, 80, 0.35)"
+            bg = "rgba(20, 0, 0, 0.42)"
+            border = "rgba(255, 255, 255, 0.28)"
         else:
-            bg = "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(10, 22, 50, 0.94), stop:1 rgba(5, 12, 28, 0.97))"
-            border = "rgba(80, 140, 255, 0.35)"
+            bg = "rgba(0, 10, 30, 0.42)"
+            border = "rgba(255, 255, 255, 0.28)"
             
         self.setStyleSheet(f"""
             QFrame#{obj_name} {{
                 background: {bg};
                 border: 1.5px solid {border};
-                border-radius: 26px;
+                border-radius: 22px;
             }}
         """)
-        self.setFixedWidth(205)
+        self.setFixedWidth(145)
         self.layout = QVBoxLayout()
-        self.layout.setContentsMargins(12, 16, 12, 16)
-        self.layout.setSpacing(12)
+        self.layout.setContentsMargins(6, 10, 6, 10)
+        self.layout.setSpacing(8)
         self.setLayout(self.layout)
 
 
@@ -427,14 +433,136 @@ class MainWindow(QMainWindow):
         
         main_widget = QWidget()
         main_layout = QVBoxLayout(main_widget)
-        main_layout.setContentsMargins(10, 10, 10, 10)
-        main_layout.setSpacing(10)
+        main_layout.setContentsMargins(8, 8, 8, 8)
+        main_layout.setSpacing(8)
         
         top_layout = QHBoxLayout()
-        top_layout.setSpacing(12)
+        top_layout.setSpacing(8)
         
-        # RED PANEL
-        self.red_panel = ColoredPanel("#240303", border_color="rgba(255, 80, 80, 0.25)", border_radius=22)
+        # SIDE CONTROL BUTTONS CREATOR (Slim Capsule / Pill Shape, No Numbers)
+        def create_dock_btn(title, key_hint, btn_type, callback):
+            text = f"{title} [{key_hint}]" if key_hint else title
+            b = QPushButton(text)
+            b.setFont(QFont("Arial", 11, QFont.Weight.Bold))
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setFixedHeight(42)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            
+            if btn_type == 'red':
+                b.setStyleSheet("""
+                    QPushButton {
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #d32f2f, stop:1 #9b1111);
+                        color: #ffffff;
+                        border: 1.5px solid rgba(255, 200, 200, 0.7);
+                        border-radius: 21px;
+                        padding: 2px 6px;
+                    }
+                    QPushButton:hover {
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ef5350, stop:1 #b71c1c);
+                        border: 1.5px solid #ffffff;
+                    }
+                    QPushButton:pressed {
+                        background: #6e0000;
+                    }
+                """)
+            elif btn_type == 'blue':
+                b.setStyleSheet("""
+                    QPushButton {
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1976d2, stop:1 #0d47a1);
+                        color: #ffffff;
+                        border: 1.5px solid rgba(200, 230, 255, 0.7);
+                        border-radius: 21px;
+                        padding: 2px 6px;
+                    }
+                    QPushButton:hover {
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #42a5f5, stop:1 #1565c0);
+                        border: 1.5px solid #ffffff;
+                    }
+                    QPushButton:pressed {
+                        background: #062657;
+                    }
+                """)
+            elif btn_type == 'gam':
+                b.setStyleSheet("""
+                    QPushButton {
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ff9800, stop:1 #d86900);
+                        color: #ffffff;
+                        border: 1.5px solid rgba(255, 235, 180, 0.85);
+                        border-radius: 21px;
+                        padding: 2px 6px;
+                    }
+                    QPushButton:hover {
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffb74d, stop:1 #f57c00);
+                        border: 1.5px solid #ffffff;
+                    }
+                    QPushButton:pressed {
+                        background: #873600;
+                    }
+                """)
+            elif btn_type == 'deduct_red':
+                b.setStyleSheet("""
+                    QPushButton {
+                        background: rgba(30, 0, 0, 0.65);
+                        color: #ffcccc;
+                        border: 1.5px solid rgba(255, 130, 130, 0.5);
+                        border-radius: 21px;
+                        padding: 2px 6px;
+                    }
+                    QPushButton:hover {
+                        background: rgba(50, 0, 0, 0.85);
+                        border: 1.5px solid #ffffff;
+                        color: #ffffff;
+                    }
+                    QPushButton:pressed {
+                        background: #110000;
+                    }
+                """)
+            elif btn_type == 'deduct_blue':
+                b.setStyleSheet("""
+                    QPushButton {
+                        background: rgba(0, 15, 35, 0.65);
+                        color: #cce5ff;
+                        border: 1.5px solid rgba(130, 180, 255, 0.5);
+                        border-radius: 21px;
+                        padding: 2px 6px;
+                    }
+                    QPushButton:hover {
+                        background: rgba(0, 25, 60, 0.85);
+                        border: 1.5px solid #ffffff;
+                        color: #ffffff;
+                    }
+                    QPushButton:pressed {
+                        background: #000814;
+                    }
+                """)
+            b.clicked.connect(callback)
+            return b
+
+        # RED PANEL (Lighter vibrant red sector extending all the way to the side)
+        self.red_panel = ColoredPanel(
+            "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #b71c1c, stop:1 #880e0e)",
+            border_color="rgba(255, 140, 140, 0.45)",
+            border_radius=20,
+            orientation='horizontal'
+        )
+        
+        # Red Dock Tray (Thinner, no numbers on buttons, no title)
+        red_dock = DockTray(theme_color='red')
+        red_dock.layout.addWidget(create_dock_btn("Punch", "A", "red", lambda: self.mod_score('red', 1)))
+        red_dock.layout.addWidget(create_dock_btn("Chest", "S", "red", lambda: self.mod_score('red', 2)))
+        red_dock.layout.addWidget(create_dock_btn("Head", "D", "red", lambda: self.mod_score('red', 3)))
+        red_dock.layout.addWidget(create_dock_btn("Gam-Jeom", "R", "gam", lambda: self.mod_gam('red', 1)))
+        red_dock.layout.addWidget(create_dock_btn("Deduct", "", "deduct_red", lambda: self.mod_score('red', -1)))
+        
+        red_dock_col = QWidget()
+        red_dock_layout = QVBoxLayout(red_dock_col)
+        red_dock_layout.setContentsMargins(0, 0, 0, 0)
+        red_dock_layout.setSpacing(0)
+        red_dock_layout.addStretch(1)
+        red_dock_layout.addWidget(red_dock)
+        red_dock_layout.addStretch(1)
+        
+        # Red Score Display
         self.red_name_lbl = QLabel(self.state.red_name)
         self.red_name_lbl.setFont(QFont("Arial", 40, QFont.Weight.Bold))
         self.red_name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -445,22 +573,33 @@ class MainWindow(QMainWindow):
         
         self.red_gam_lbl = QLabel("GAM: 0")
         self.red_gam_lbl.setFont(QFont("Arial", 30, QFont.Weight.Bold))
-        self.red_gam_lbl.setStyleSheet("color: #ffaa00;")
+        self.red_gam_lbl.setStyleSheet("color: #ffcc00;")
         self.red_gam_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.red_wins_lbl = QLabel("○ ○ ○")
         self.red_wins_lbl.setFont(QFont("Arial", 40))
         self.red_wins_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
-        self.red_panel.layout.addWidget(self.red_name_lbl)
-        self.red_panel.layout.addStretch()
-        self.red_panel.layout.addWidget(self.red_score_lbl)
-        self.red_panel.layout.addStretch()
-        self.red_panel.layout.addWidget(self.red_gam_lbl)
-        self.red_panel.layout.addWidget(self.red_wins_lbl)
+        red_score_col = QWidget()
+        red_score_layout = QVBoxLayout(red_score_col)
+        red_score_layout.setContentsMargins(0, 0, 0, 0)
+        red_score_layout.addWidget(self.red_name_lbl)
+        red_score_layout.addStretch(1)
+        red_score_layout.addWidget(self.red_score_lbl)
+        red_score_layout.addStretch(1)
+        red_score_layout.addWidget(self.red_gam_lbl)
+        red_score_layout.addWidget(self.red_wins_lbl)
+        
+        self.red_panel.layout.addWidget(red_dock_col, 0)
+        self.red_panel.layout.addWidget(red_score_col, 1)
         
         # CENTER PANEL
-        self.center_panel = ColoredPanel("#16161a", border_color="rgba(255, 255, 255, 0.12)", border_radius=22)
+        self.center_panel = ColoredPanel(
+            "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #222226, stop:1 #141416)",
+            border_color="rgba(255, 255, 255, 0.12)",
+            border_radius=20,
+            orientation='vertical'
+        )
         self.round_lbl = QLabel("ROUND 1 / 3")
         self.round_lbl.setFont(QFont("Arial", 30, QFont.Weight.Bold))
         self.round_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -559,8 +698,15 @@ class MainWindow(QMainWindow):
         self.center_panel.layout.addWidget(btn_pause)
         self.center_panel.layout.addWidget(btn_reset)
         
-        # BLUE PANEL
-        self.blue_panel = ColoredPanel("#03122b", border_color="rgba(80, 140, 255, 0.25)", border_radius=22)
+        # BLUE PANEL (Lighter vibrant blue sector extending all the way to the side)
+        self.blue_panel = ColoredPanel(
+            "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1565c0, stop:1 #0c438b)",
+            border_color="rgba(140, 190, 255, 0.45)",
+            border_radius=20,
+            orientation='horizontal'
+        )
+        
+        # Blue Score Display
         self.blue_name_lbl = QLabel(self.state.blue_name)
         self.blue_name_lbl.setFont(QFont("Arial", 40, QFont.Weight.Bold))
         self.blue_name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -571,195 +717,46 @@ class MainWindow(QMainWindow):
         
         self.blue_gam_lbl = QLabel("GAM: 0")
         self.blue_gam_lbl.setFont(QFont("Arial", 30, QFont.Weight.Bold))
-        self.blue_gam_lbl.setStyleSheet("color: #ffaa00;")
+        self.blue_gam_lbl.setStyleSheet("color: #ffcc00;")
         self.blue_gam_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         self.blue_wins_lbl = QLabel("○ ○ ○")
         self.blue_wins_lbl.setFont(QFont("Arial", 40))
         self.blue_wins_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
-        self.blue_panel.layout.addWidget(self.blue_name_lbl)
-        self.blue_panel.layout.addStretch()
-        self.blue_panel.layout.addWidget(self.blue_score_lbl)
-        self.blue_panel.layout.addStretch()
-        self.blue_panel.layout.addWidget(self.blue_gam_lbl)
-        self.blue_panel.layout.addWidget(self.blue_wins_lbl)
+        blue_score_col = QWidget()
+        blue_score_layout = QVBoxLayout(blue_score_col)
+        blue_score_layout.setContentsMargins(0, 0, 0, 0)
+        blue_score_layout.addWidget(self.blue_name_lbl)
+        blue_score_layout.addStretch(1)
+        blue_score_layout.addWidget(self.blue_score_lbl)
+        blue_score_layout.addStretch(1)
+        blue_score_layout.addWidget(self.blue_gam_lbl)
+        blue_score_layout.addWidget(self.blue_wins_lbl)
         
-        # SIDE CONTROL BUTTONS CREATOR (Capsule / Pill Shape Dock Buttons)
-        def create_dock_btn(title, key_hint, btn_type, callback):
-            text = f"{title}   [{key_hint}]" if key_hint else title
-            b = QPushButton(text)
-            b.setFont(QFont("Arial", 12, QFont.Weight.Bold))
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setFixedHeight(48)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            
-            if btn_type == 'red':
-                b.setStyleSheet("""
-                    QPushButton {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #d32f2f, stop:1 #8f0e0e);
-                        color: #ffffff;
-                        border: 1.5px solid rgba(255, 140, 140, 0.6);
-                        border-radius: 24px;
-                        padding: 4px 14px;
-                        text-align: center;
-                    }
-                    QPushButton:hover {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f44336, stop:1 #b71c1c);
-                        border: 1.5px solid #ffa8a8;
-                    }
-                    QPushButton:pressed {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #7f0000, stop:1 #4f0000);
-                        border: 1.5px solid #d32f2f;
-                    }
-                """)
-            elif btn_type == 'blue':
-                b.setStyleSheet("""
-                    QPushButton {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1976d2, stop:1 #0c438b);
-                        color: #ffffff;
-                        border: 1.5px solid rgba(130, 185, 255, 0.6);
-                        border-radius: 24px;
-                        padding: 4px 14px;
-                        text-align: center;
-                    }
-                    QPushButton:hover {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2196f3, stop:1 #155bb5);
-                        border: 1.5px solid #b3d7ff;
-                    }
-                    QPushButton:pressed {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #092c5d, stop:1 #041630);
-                        border: 1.5px solid #1976d2;
-                    }
-                """)
-            elif btn_type == 'gam':
-                b.setStyleSheet("""
-                    QPushButton {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f57c00, stop:1 #b34a00);
-                        color: #ffffff;
-                        border: 1.5px solid rgba(255, 190, 100, 0.7);
-                        border-radius: 24px;
-                        padding: 4px 14px;
-                        text-align: center;
-                    }
-                    QPushButton:hover {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ff9800, stop:1 #cc5500);
-                        border: 1.5px solid #ffe0b2;
-                    }
-                    QPushButton:pressed {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8d3700, stop:1 #5e2400);
-                        border: 1.5px solid #f57c00;
-                    }
-                """)
-            elif btn_type == 'deduct_red':
-                b.setStyleSheet("""
-                    QPushButton {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #381515, stop:1 #200a0a);
-                        color: #e5b3b3;
-                        border: 1.5px solid rgba(255, 100, 100, 0.35);
-                        border-radius: 24px;
-                        padding: 4px 14px;
-                        text-align: center;
-                    }
-                    QPushButton:hover {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #501d1d, stop:1 #320f0f);
-                        border: 1.5px solid rgba(255, 140, 140, 0.6);
-                        color: #ffffff;
-                    }
-                    QPushButton:pressed {
-                        background: #150505;
-                    }
-                """)
-            elif btn_type == 'deduct_blue':
-                b.setStyleSheet("""
-                    QPushButton {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #15223c, stop:1 #0a111f);
-                        color: #b3cde5;
-                        border: 1.5px solid rgba(100, 160, 255, 0.35);
-                        border-radius: 24px;
-                        padding: 4px 14px;
-                        text-align: center;
-                    }
-                    QPushButton:hover {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1d3155, stop:1 #101c32);
-                        border: 1.5px solid rgba(140, 190, 255, 0.6);
-                        color: #ffffff;
-                    }
-                    QPushButton:pressed {
-                        background: #050a15;
-                    }
-                """)
-            b.clicked.connect(callback)
-            return b
-
-        # RED SIDE CONTROLS (Left Dock Tray)
-        red_side_col = QWidget()
-        red_side_layout = QVBoxLayout(red_side_col)
-        red_side_layout.setContentsMargins(0, 0, 0, 0)
-        red_side_layout.setSpacing(0)
-        
-        red_dock = DockTray(theme_color='red')
-        
-        red_dock_title = QLabel("🔴 RED TRAY")
-        red_dock_title.setFont(QFont("Arial", 11, QFont.Weight.Bold))
-        red_dock_title.setStyleSheet("""
-            color: #ff9999;
-            background: rgba(255, 80, 80, 0.15);
-            border: 1px solid rgba(255, 80, 80, 0.3);
-            border-radius: 12px;
-            padding: 4px 8px;
-        """)
-        red_dock_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        red_dock.layout.addWidget(red_dock_title)
-        red_dock.layout.addSpacing(4)
-        
-        red_dock.layout.addWidget(create_dock_btn("+1 Punch", "A", "red", lambda: self.mod_score('red', 1)))
-        red_dock.layout.addWidget(create_dock_btn("+2 Chest", "S", "red", lambda: self.mod_score('red', 2)))
-        red_dock.layout.addWidget(create_dock_btn("+3 Head", "D", "red", lambda: self.mod_score('red', 3)))
-        red_dock.layout.addWidget(create_dock_btn("Gam-Jeom", "R", "gam", lambda: self.mod_gam('red', 1)))
-        red_dock.layout.addWidget(create_dock_btn("−1 Deduct", "", "deduct_red", lambda: self.mod_score('red', -1)))
-        
-        red_side_layout.addStretch(1)
-        red_side_layout.addWidget(red_dock, 0, Qt.AlignmentFlag.AlignCenter)
-        red_side_layout.addStretch(1)
-
-        # BLUE SIDE CONTROLS (Right Dock Tray)
-        blue_side_col = QWidget()
-        blue_side_layout = QVBoxLayout(blue_side_col)
-        blue_side_layout.setContentsMargins(0, 0, 0, 0)
-        blue_side_layout.setSpacing(0)
-        
+        # Blue Dock Tray (Thinner, no numbers on buttons, no title)
         blue_dock = DockTray(theme_color='blue')
-        
-        blue_dock_title = QLabel("🔵 BLUE TRAY")
-        blue_dock_title.setFont(QFont("Arial", 11, QFont.Weight.Bold))
-        blue_dock_title.setStyleSheet("""
-            color: #99bbff;
-            background: rgba(80, 140, 255, 0.15);
-            border: 1px solid rgba(80, 140, 255, 0.3);
-            border-radius: 12px;
-            padding: 4px 8px;
-        """)
-        blue_dock_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        blue_dock.layout.addWidget(blue_dock_title)
-        blue_dock.layout.addSpacing(4)
-        
-        blue_dock.layout.addWidget(create_dock_btn("+1 Punch", "J", "blue", lambda: self.mod_score('blue', 1)))
-        blue_dock.layout.addWidget(create_dock_btn("+2 Chest", "K", "blue", lambda: self.mod_score('blue', 2)))
-        blue_dock.layout.addWidget(create_dock_btn("+3 Head", "L", "blue", lambda: self.mod_score('blue', 3)))
+        blue_dock.layout.addWidget(create_dock_btn("Punch", "J", "blue", lambda: self.mod_score('blue', 1)))
+        blue_dock.layout.addWidget(create_dock_btn("Chest", "K", "blue", lambda: self.mod_score('blue', 2)))
+        blue_dock.layout.addWidget(create_dock_btn("Head", "L", "blue", lambda: self.mod_score('blue', 3)))
         blue_dock.layout.addWidget(create_dock_btn("Gam-Jeom", "U", "gam", lambda: self.mod_gam('blue', 1)))
-        blue_dock.layout.addWidget(create_dock_btn("−1 Deduct", "", "deduct_blue", lambda: self.mod_score('blue', -1)))
+        blue_dock.layout.addWidget(create_dock_btn("Deduct", "", "deduct_blue", lambda: self.mod_score('blue', -1)))
         
-        blue_side_layout.addStretch(1)
-        blue_side_layout.addWidget(blue_dock, 0, Qt.AlignmentFlag.AlignCenter)
-        blue_side_layout.addStretch(1)
+        blue_dock_col = QWidget()
+        blue_dock_layout = QVBoxLayout(blue_dock_col)
+        blue_dock_layout.setContentsMargins(0, 0, 0, 0)
+        blue_dock_layout.setSpacing(0)
+        blue_dock_layout.addStretch(1)
+        blue_dock_layout.addWidget(blue_dock)
+        blue_dock_layout.addStretch(1)
+        
+        self.blue_panel.layout.addWidget(blue_score_col, 1)
+        self.blue_panel.layout.addWidget(blue_dock_col, 0)
 
-        # ASSEMBLE 5-COLUMN TOP LAYOUT
-        top_layout.addWidget(red_side_col)
-        top_layout.addWidget(self.red_panel, 3)
-        top_layout.addWidget(self.center_panel, 2)
-        top_layout.addWidget(self.blue_panel, 3)
-        top_layout.addWidget(blue_side_col)
+        # ASSEMBLE 3-SECTOR TOP LAYOUT (No side gaps, sectors extend to margins)
+        top_layout.addWidget(self.red_panel, 5)
+        top_layout.addWidget(self.center_panel, 3)
+        top_layout.addWidget(self.blue_panel, 5)
         
         main_layout.addLayout(top_layout, 1)
         
