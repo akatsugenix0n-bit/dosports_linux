@@ -47,19 +47,22 @@ python3 main.py
 
 ```bash
 # Basic launch
-python3 main.py
+./run.sh
 
-# Auto-start server on port 5555
-python3 main.py --autostart
+# Target a specific screen (e.g., screen 1)
+./run.sh --screen 1
 
-# Use a different port
-python3 main.py --port 8888 --autostart
+# Auto-launch clean spectator display on external HDMI display
+./run.sh --cast
 
-# Check dependencies
-python3 main.py --check
+# Custom TCP port
+./run.sh --port 8888
+
+# Check dependencies & syntax
+./run.sh --check
 ```
 
-## Keyboard Shortcuts (Referee Controls)
+## Keyboard Shortcuts (Referee & Display Controls)
 
 | Key | Action | Points / Effect |
 |---|---|---|
@@ -72,8 +75,18 @@ python3 main.py --check
 | **`L`** | Blue Head Hit | **+3 points** to Blue |
 | **`U`** | Gam-Jeom to Blue | **+1 point** to Red, +1 Blue Gam-Jeom |
 | **`Space`** | Start / Pause Timer | Toggles match clock |
+| **`F9`** | Cycle Display Screen | Moves main control window across monitors |
+| **`F10`** | Cast to HDMI TV | Toggles clean spectator scoreboard on HDMI screen |
 | **`F11`** | Fullscreen Toggle | Toggles fullscreen / windowed |
 | **`Esc`** | Exit / Quit | Prompts to close application |
+
+## Dual-Display HDMI Spectator Output
+
+When an HDMI cable is plugged into a TV or projector:
+- **Primary Screen (Laptop):** Full referee/operator console with side buttons, docking trays, round controls, and settings.
+- **External HDMI Screen (TV):** Clean, distraction-free spectator display featuring huge red & blue score sectors, round wins dots, and center match clock with video review banners.
+- **Synchronized Events:** All score updates, timer countdowns, video reviews, timeouts, and Round 3 winner celebration (7 blinks with `WIN`) synchronize in real-time.
+- **Key Forwarding:** Even if the TV screen is accidentally focused, all referee hotkeys continue to work seamlessly.
 
 ## Layout
 
