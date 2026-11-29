@@ -148,6 +148,11 @@ class ServerThread(threading.Thread):
                 self.server_socket.settimeout(1.0)
                 client_sock, addr = self.server_socket.accept()
                 self.clients.append(client_sock)
+                try:
+                    init_state = json.dumps(asdict(self.state)) + "\n"
+                    client_sock.sendall(init_state.encode('utf-8'))
+                except Exception:
+                    pass
                 self.signals.client_connected.emit(f"{addr[0]}:{addr[1]}")
                 threading.Thread(target=self.handle_client, args=(client_sock, addr), daemon=True).start()
             except socket.timeout:
@@ -207,11 +212,16 @@ class ServerThread(threading.Thread):
 
         if update_needed:
             self.signals.score_update.emit(asdict(self.state))
-            self.broadcast_state()
+            self.broadcast_state(event="score")
             play_sound("sound_kick.mp3")
 
-    def broadcast_state(self):
-        state_json = json.dumps(asdict(self.state)) + "\n"
+    def broadcast_state(self, event=None, extra=None):
+        state_dict = asdict(self.state)
+        if event:
+            state_dict["event"] = event
+        if extra:
+            state_dict.update(extra)
+        state_json = json.dumps(state_dict) + "\n"
         for client in self.clients:
             try:
                 client.sendall(state_json.encode('utf-8'))
@@ -1392,7 +1402,7 @@ class MainWindow(QMainWindow):
             self.state.red_score = max(0, self.state.red_score + amt)
         else:
             self.state.blue_score = max(0, self.state.blue_score + amt)
-        self.broadcast_state()
+        self.broadcast_state(event="score", extra={"side": color, "delta": amt})
         self.update_ui()
         
     def mod_gam(self, color, amt):
@@ -1405,12 +1415,12 @@ class MainWindow(QMainWindow):
         else:
             self.state.blue_gam_jeom += amt
             self.state.red_score += amt
-        self.broadcast_state()
+        self.broadcast_state(event="score", extra={"gam_jeom": color, "delta": amt})
         self.update_ui()
         
-    def broadcast_state(self):
+    def broadcast_state(self, event=None, extra=None):
         if self.server_thread:
-            self.server_thread.broadcast_state()
+            self.server_thread.broadcast_state(event=event, extra=extra)
             
     def get_wins_str(self, wins):
         s = ""
@@ -1458,17 +1468,20 @@ class MainWindow(QMainWindow):
             if not self.is_timeout and self.state.timer_seconds == self.state.round_duration:
                 play_sound("bronze_bell.ogg")
             self.video_review_lbl.setVisible(False)
+            self.broadcast_state(event="play", extra={"timer_seconds": self.state.timer_seconds})
             self.update_spectator()
             
     def pause_timer(self):
         play_sound("sound_click.wav")
         self.timer.stop()
+        self.broadcast_state(event="pause", extra={"timer_seconds": self.state.timer_seconds})
         
     def reset_timer(self):
         play_sound("sound_click.wav")
         self.timer.stop()
         self.is_timeout = False
         self.state.timer_seconds = self.state.round_duration
+        self.broadcast_state(event="timer", extra={"timer_seconds": self.state.round_duration})
         self.update_ui()
         
     def update_timer(self):
@@ -1481,6 +1494,7 @@ class MainWindow(QMainWindow):
         else:
             if self.state.timer_seconds > 0:
                 self.state.timer_seconds -= 1
+                self.broadcast_state(event="timer", extra={"timer_seconds": self.state.timer_seconds})
             if self.state.timer_seconds == 0:
                 self.timer.stop()
                 play_sound("sound_horn.ogg")
@@ -1522,6 +1536,9 @@ class MainWindow(QMainWindow):
         self.timer.stop()
         self.is_timeout = False
         play_sound("bronze_bell.ogg")
+        
+        win_role = 2 if winner_side == 'red' else (1 if winner_side == 'blue' else 0)
+        self.broadcast_state(event="win", extra={"winner": winner_side, "win_role": win_role})
         
         # 350ms interval: 14 steps = 7 ON + 7 OFF = 7 full blinks
         self.win_blink_timer.start(350)
@@ -1597,7 +1614,7 @@ class MainWindow(QMainWindow):
         if self.spectator_window and self.spectator_window.isVisible():
             self.spectator_window.reset_score_styles()
             
-        self.broadcast_state()
+        self.broadcast_state(event="round", extra={"current_round": 1, "timer_seconds": self.state.round_duration})
         self.update_ui()
 
     def timeout_action(self):
@@ -1641,7 +1658,7 @@ class MainWindow(QMainWindow):
             self.state.blue_score = 0
             self.is_timeout = False
             self.video_review_lbl.setVisible(False)
-            self.broadcast_state()
+            self.broadcast_state(event="round", extra={"current_round": self.state.current_round, "timer_seconds": self.state.round_duration})
             self.update_ui()
         else:
             self.handle_round_end()
@@ -1677,6 +1694,7 @@ class MainWindow(QMainWindow):
                 self.port = new_port
                 self.start_server(self.port)
                 
+            self.broadcast_state(event="settings")
             self.update_ui()
 
     def quit_app_action(self):
